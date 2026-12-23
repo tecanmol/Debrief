@@ -1,0 +1,451 @@
+(function(){
+  const todayLabelEl = document.getElementById('todayLabel');
+  const today = new Date();
+  todayLabelEl.textContent = today.toLocaleDateString(undefined,{weekday:'long', month:'long', day:'numeric', year:'numeric'});
+
+  // ---------- Supabase config ----------
+  // No credentials are hardcoded here on purpose — this file is deployed publicly on GitHub Pages.
+  // Enter your Project URL + key once via the gear icon on each device; they're saved in this
+  // browser's localStorage (private to this device/browser, never sent anywhere but Supabase).
+  let sb = null;
+  let sbUrl = '', sbKey = '';
+
+  const overlay = document.getElementById('overlay');
+  const settingsBtn = document.getElementById('settingsBtn');
+  const closeModal = document.getElementById('closeModal');
+  const saveConfigBtn = document.getElementById('saveConfig');
+  const modalStatus = document.getElementById('modalStatus');
+  const sbUrlInput = document.getElementById('sbUrl');
+  const sbKeyInput = document.getElementById('sbKey');
+
+  function openModal(){ overlay.classList.add('open'); modalStatus.textContent=''; modalStatus.className='modal-status'; }
+  function closeModalFn(){ overlay.classList.remove('open'); }
+  settingsBtn.addEventListener('click', openModal);
+  closeModal.addEventListener('click', closeModalFn);
+  overlay.addEventListener('click', (e)=>{ if(e.target===overlay) closeModalFn(); });
+
+  function initClient(url, key){
+    try{
+      sb = window.supabase.createClient(url, key);
+      sbUrl = url; sbKey = key;
+      return true;
+    }catch(e){ return false; }
+  }
+
+  function loadConfig(){
+    try{
+      const raw = localStorage.getItem('debrief-supabase-config');
+      if(raw){
+        const cfg = JSON.parse(raw);
+        if(cfg.url && cfg.key){
+          sbUrlInput.value = cfg.url;
+          sbKeyInput.value = cfg.key;
+          initClient(cfg.url, cfg.key);
+          fetchEntries();
+        }
+      }
+    }catch(e){ /* no config yet, or storage unavailable */ }
+  }
+
+  saveConfigBtn.addEventListener('click', async ()=>{
+    const url = sbUrlInput.value.trim();
+    const key = sbKeyInput.value.trim();
+    if(!url || !key){
+      modalStatus.textContent = 'Both fields are required.';
+      modalStatus.className = 'modal-status bad';
+      return;
+    }
+    if(!initClient(url, key)){
+      modalStatus.textContent = 'Could not create client — check the URL.';
+      modalStatus.className = 'modal-status bad';
+      return;
+    }
+    // test connection
+    const { error } = await sb.from('journal_entries').select('id').limit(1);
+    if(error){
+      modalStatus.textContent = 'Connected, but query failed: ' + error.message;
+      modalStatus.className = 'modal-status bad';
+    }else{
+      modalStatus.textContent = 'Connected.';
+      modalStatus.className = 'modal-status ok';
+      try{
+        localStorage.setItem('debrief-supabase-config', JSON.stringify({url, key}));
+      }catch(e){}
+      fetchEntries();
+      setTimeout(closeModalFn, 700);
+    }
+  });
+
+  // ---------- Recording ----------
+  const recBtn = document.getElementById('recBtn');
+  const recStatus = document.getElementById('recStatus');
+  const recHint = document.getElementById('recHint');
+  const transcriptEl = document.getElementById('transcript');
+  const saveBtn = document.getElementById('saveBtn');
+  const discardBtn = document.getElementById('discardBtn');
+  const meterEl = document.getElementById('meter');
+  const meterBars = meterEl.querySelectorAll('span');
+
+  let mediaRecorder = null;
+  let audioChunks = [];
+  let audioBlob = null;
+  let stream = null;
+  let recognizing = false;
+  let recognition = null;
+  let audioCtx, analyser, rafId;
+  let baseTranscript = '';
+  let pendingImages = [];
+  const imageInput = document.getElementById('imageInput');
+  const imagePreview = document.getElementById('imagePreview');
+
+  function renderImagePreviews(){
+    imagePreview.innerHTML = '';
+    pendingImages.forEach((file, index)=>{
+      const thumb = document.createElement('div');
+      thumb.className = 'thumb';
+
+      const img = document.createElement('img');
+      img.src = URL.createObjectURL(file);
+
+      const removeBtn = document.createElement('button');
+      removeBtn.className = 'remove';
+      removeBtn.textContent = '×';
+      removeBtn.title = 'Remove this image';
+      removeBtn.addEventListener('click', ()=>{
+        pendingImages.splice(index, 1);
+        renderImagePreviews();
+      });
+      thumb.appendChild(img);
+      thumb.appendChild(removeBtn);
+      imagePreview.appendChild(thumb);
+    });
+  }
+
+  imageInput.addEventListener('change', () => {
+    pendingImages.push(...imageInput.files);
+    imageInput.value = '';
+    renderImagePreviews();
+  });
+
+  async function uploadPendingImages(entryId){
+    for (const file of pendingImages){
+      const ext = file.name.split('.').pop().toLowerCase();
+      const path = `${entryId}/${crypto.randomUUID()}.${ext}`;
+
+      const {error: upErr} = await sb.storage
+        .from('entry-images')
+        .upload(path, file, { contentType: file.type });
+      if(upErr){
+        console.error('Image upload failed:', upErr);
+        continue;
+      }
+
+      const {error: rowErr} = await sb.from('entry_images')
+        .insert({
+          entry_id: entryId,
+          storage_path: path
+        });
+
+      if(rowErr){
+        console.error('Failed to insert image record:', rowErr);
+      }
+    }
+    pendingImages = [];
+    renderImagePreviews();
+  }
+
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+  function setIdleUI(){
+    recBtn.classList.remove('active');
+    recBtn.setAttribute('aria-label','Start recording');
+    recStatus.textContent = 'Ready when you are';
+    recHint.textContent = SpeechRecognition ? 'Tap to talk through your day' : 'Tap to record — type your notes below';
+    meterEl.classList.remove('live');
+    meterBars.forEach(b=>b.style.height='4px');
+  }
+
+  function setActiveUI(){
+    recBtn.classList.add('active');
+    recBtn.setAttribute('aria-label','Stop recording');
+    recStatus.textContent = 'Listening…';
+    recHint.textContent = 'Tap again to stop';
+    meterEl.classList.add('live');
+  }
+
+  async function startRecording(){
+    try{
+      stream = await navigator.mediaDevices.getUserMedia({audio:true});
+    }catch(e){
+      recStatus.textContent = 'Microphone access denied';
+      return;
+    }
+
+    audioChunks = [];
+    mediaRecorder = new MediaRecorder(stream);
+    mediaRecorder.ondataavailable = (e)=> audioChunks.push(e.data);
+    mediaRecorder.onstop = ()=>{
+      audioBlob = new Blob(audioChunks, {type:'audio/webm'});
+      saveBtn.disabled = transcriptEl.value.trim().length===0 && !audioBlob;
+    };
+    mediaRecorder.start();
+
+    // waveform meter
+    audioCtx = new (window.AudioContext||window.webkitAudioContext)();
+    const src = audioCtx.createMediaStreamSource(stream);
+    analyser = audioCtx.createAnalyser();
+    analyser.fftSize = 64;
+    src.connect(analyser);
+    const data = new Uint8Array(analyser.frequencyBinCount);
+    function draw(){
+      analyser.getByteFrequencyData(data);
+      meterBars.forEach((bar,i)=>{
+        const v = data[i*3] || 0;
+        bar.style.height = Math.max(4, (v/255)*28) + 'px';
+      });
+      rafId = requestAnimationFrame(draw);
+    }
+    draw();
+
+    // speech-to-text
+    baseTranscript = transcriptEl.value ? transcriptEl.value + ' ' : '';
+    if(SpeechRecognition){
+      recognition = new SpeechRecognition();
+      recognition.continuous = true;
+      recognition.interimResults = true;
+      recognition.lang = 'en-US';
+      recognition.onresult = (e)=>{
+        let interim = '', final = '';
+        for(let i=e.resultIndex;i<e.results.length;i++){
+          const t = e.results[i][0].transcript;
+          if(e.results[i].isFinal) final += t;
+          else interim += t;
+        }
+        if(final) baseTranscript += final;
+        transcriptEl.value = (baseTranscript + interim).trim();
+      };
+      recognition.onerror = ()=>{};
+      recognition.onend = ()=>{ if(recognizing){ try{ recognition.start(); }catch(e){} } };
+      recognition.start();
+      recognizing = true;
+    }
+
+    setActiveUI();
+  }
+
+  function stopRecording(){
+    if(mediaRecorder && mediaRecorder.state !== 'inactive') mediaRecorder.stop();
+    if(stream) stream.getTracks().forEach(t=>t.stop());
+    if(recognition){ recognizing = false; recognition.stop(); }
+    if(rafId) cancelAnimationFrame(rafId);
+    if(audioCtx) audioCtx.close();
+    setIdleUI();
+    saveBtn.disabled = transcriptEl.value.trim().length===0;
+  }
+
+  recBtn.addEventListener('click', ()=>{
+    if(recBtn.classList.contains('active')) stopRecording();
+    else startRecording();
+  });
+
+  transcriptEl.addEventListener('input', ()=>{
+    saveBtn.disabled = transcriptEl.value.trim().length===0;
+  });
+
+  discardBtn.addEventListener('click', ()=>{
+    if(recBtn.classList.contains('active')) stopRecording();
+    transcriptEl.value = '';
+    audioBlob = null;
+    saveBtn.disabled = true;
+  });
+
+  // ---------- Save to Supabase ----------
+  saveBtn.addEventListener('click', async ()=>{
+    if(!sb){ openModal(); return; }
+    const transcript = transcriptEl.value.trim();
+    if(!transcript && !audioBlob) return;
+
+    saveBtn.disabled = true;
+    saveBtn.textContent = 'Saving…';
+
+    let audio_url = null;
+    if(audioBlob){
+      const filename = `${new Date().toISOString().replace(/[:.]/g,'-')}.webm`;
+      const { data: upData, error: upErr } = await sb.storage
+        .from('voice-notes')
+        .upload(filename, audioBlob, { contentType:'audio/webm' });
+      if(!upErr){
+        const { data: pub } = sb.storage.from('voice-notes').getPublicUrl(filename);
+        audio_url = pub.publicUrl;
+      }
+    }
+
+    const { data: entry, error } = await sb.from('journal_entries').insert({
+      entry_date: new Date().toISOString().slice(0,10),
+      transcript: transcript || null,
+      audio_url
+    }).select('id').single();
+
+    saveBtn.textContent = 'Save entry';
+    if(error){
+      recStatus.textContent = 'Save failed: ' + error.message;
+    }else{
+      await uploadPendingImages(entry.id);
+      transcriptEl.value = '';
+      audioBlob = null;
+      fetchEntries();
+    }
+    saveBtn.disabled = true;
+  });
+
+  // ---------- Load & render log ----------
+  const logEl = document.getElementById('log');
+  const logCountEl = document.getElementById('logCount');
+
+  async function fetchEntries(){
+    if(!sb) return;
+    const { data, error } = await sb
+      .from('journal_entries')
+      .select('*')
+      .order('created_at', {ascending:false})
+      .limit(100);
+
+    if(error){
+      logEl.innerHTML = `<p class="load-err">Could not load entries: ${error.message}</p>`;
+      return;
+    }
+    if(!data || data.length===0){
+      logEl.innerHTML = `<p class="empty">No entries yet. Hit record and tell today what happened.</p>`;
+      logCountEl.textContent = '';
+      return;
+    }
+    logCountEl.textContent = `${data.length} entr${data.length===1?'y':'ies'}`;
+    const entryIds = data.map(row=>row.id);
+    // fetch images for these entries
+    const { data: imageRows, error: imgErr } = await sb
+      .from('entry_images')
+      .select('entry_id, storage_path')
+      .in('entry_id', entryIds);
+
+    if(imgErr) console.error('Could not load entry images:', imgErr);
+
+    const paths = (imageRows || []).map(r=>r.storage_path);
+    const signedByPath = {};
+    if(paths.length){
+      const {data: signed} = await sb.storage.from('entry-images')
+      .createSignedUrls(paths, 3600);
+      (signed || []).forEach(s=>{
+        if (s.signedUrl) signedByPath[s.path] = s.signedUrl;
+      });
+    }
+
+    const imagesByEntry = {};
+    (imageRows || []).forEach(r=>{
+      const url = signedByPath[r.storage_path];
+      if(!url) return;
+      (imagesByEntry[r.entry_id] ||= []).push(url);
+    });
+
+    logEl.innerHTML = data.map(row=>{
+      const d = new Date(row.entry_date + 'T00:00:00');
+      const dateStr = d.toLocaleDateString(undefined,{weekday:'short', month:'short', day:'numeric', year:'numeric'});
+      const text = row.transcript ? `<div class="entry-text">${escapeHtml(row.transcript)}</div>` : '';
+      const audio = row.audio_url ? `<audio controls src="${row.audio_url}"></audio>` : '';
+      const imgsList = (imagesByEntry[row.id] || [])
+        .map(url => `<img class="entry-img" src="${url}" loading="lazy" alt="Entry photo">`)
+        .join('');
+      const imgs = imgsList ? `<div class="entry-images">${imgsList}</div>` : '';
+      return `<div class="entry" data-entry-date="${row.entry_date}">
+        <div class="entry-date">${dateStr}</div>
+        ${text}
+        ${audio}
+        ${imgs}
+      </div>`;
+    }).join('');
+  }
+
+  function escapeHtml(s){
+    return s.replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  }
+
+  // ---------- Lightbox ----------
+  const lightbox = document.getElementById('lightbox');
+  const lightboxImg = document.getElementById('lightboxImg');
+  const lightboxClose = document.getElementById('lightboxClose');
+  const lightboxPrev = document.getElementById('lightboxPrev');
+  const lightboxNext = document.getElementById('lightboxNext');
+  const lightboxCounter = document.getElementById('lightboxCounter');
+
+  let lightboxImages = [];
+  let lightboxIndex = 0;
+
+  function renderLightbox(){
+    if(!lightboxImages.length) return;
+    lightboxImg.src = lightboxImages[lightboxIndex];
+    const hasMultiple = lightboxImages.length > 1;
+    lightboxPrev.hidden = !hasMultiple;
+    lightboxNext.hidden = !hasMultiple;
+    lightboxCounter.hidden = !hasMultiple;
+    if(hasMultiple){
+      lightboxCounter.textContent = `${lightboxIndex + 1} / ${lightboxImages.length}`;
+    }
+  }
+
+  function openLightbox(images, index){
+    lightboxImages = images;
+    lightboxIndex = index;
+    renderLightbox();
+    lightbox.classList.add('open');
+    lightbox.setAttribute('aria-hidden', 'false');
+  }
+
+  function stepLightbox(delta){
+    if(lightboxImages.length <= 1) return;
+    lightboxIndex = (lightboxIndex + delta + lightboxImages.length) % lightboxImages.length;
+    renderLightbox();
+  }
+
+  function closeLightbox(){
+    lightbox.classList.remove('open');
+    lightbox.setAttribute('aria-hidden', 'true');
+    lightboxImg.src = '';
+    lightboxImages = [];
+    lightboxIndex = 0;
+  }
+
+  document.addEventListener('click', (e)=>{
+    const img = e.target.closest('.entry-img, #imagePreview img');
+    if(!img || !img.src) return;
+
+    let groupImgs;
+    if(img.closest('#imagePreview')){
+      groupImgs = Array.from(document.querySelectorAll('#imagePreview img'));
+    }else{
+      const entryDate = img.closest('.entry')?.dataset.entryDate;
+      if(entryDate){
+        groupImgs = Array.from(document.querySelectorAll(`.entry[data-entry-date="${entryDate}"] .entry-img`));
+      }else{
+        groupImgs = [img];
+      }
+    }
+    const urls = groupImgs.map(el => el.src);
+    const startIndex = Math.max(0, groupImgs.indexOf(img));
+    openLightbox(urls, startIndex);
+  });
+
+  lightboxPrev.addEventListener('click', (e)=>{ e.stopPropagation(); stepLightbox(-1); });
+  lightboxNext.addEventListener('click', (e)=>{ e.stopPropagation(); stepLightbox(1); });
+  lightboxClose.addEventListener('click', closeLightbox);
+  lightbox.addEventListener('click', (e)=>{
+    if(e.target === lightbox) closeLightbox();
+  });
+  document.addEventListener('keydown', (e)=>{
+    if(!lightbox.classList.contains('open')) return;
+    if(e.key === 'Escape') closeLightbox();
+    else if(e.key === 'ArrowLeft') stepLightbox(-1);
+    else if(e.key === 'ArrowRight') stepLightbox(1);
+  });
+
+  setIdleUI();
+  loadConfig();
+})();
