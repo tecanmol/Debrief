@@ -2410,3 +2410,30 @@ header#appHeader{
     padding-bottom:24px;
   }
 }
+
+
+/* ---------- Mobile camera button ---------- */
+.image-attach{
+  display:flex;
+  flex-wrap:wrap;
+  gap:8px;
+  align-items:center;
+}
+#imagePreview{
+  flex:1 1 100%;
+}
+.camera-btn{
+  display:inline-flex;
+  background:transparent;
+}
+.camera-modal{
+  max-width:480px;
+}
+#cameraVideo{
+  width:100%;
+  border-radius:12px;
+  border:1px solid var(--border);
+  background:#000;
+  aspect-ratio:4/3;
+  object-fit:cover;
+}

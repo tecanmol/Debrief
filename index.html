@@ -75,8 +75,10 @@
           </div>
           <textarea class="transcript" id="transcript" placeholder="Your words land here as you talk — or just type it out."></textarea>
           <div class="image-attach">
-            <label for="imageInput" class="attach-btn">＋ Add photos</label>
+            <label for="imageInput" class="attach-btn">＋ Gallery / Files</label>
             <input type="file" id="imageInput" accept="image/*" multiple hidden>
+            <button type="button" id="cameraBtn" class="attach-btn camera-btn">📷 Take photo</button>
+            <input type="file" id="cameraInput" accept="image/*" capture="environment" hidden>
             <div id="imagePreview"></div>
           </div>
 
@@ -273,6 +275,18 @@
   <img id="lightboxImg" src="" alt="Expanded entry photo">
   <button class="lightbox-nav lightbox-next" id="lightboxNext" type="button" aria-label="Next image">›</button>
   <div class="lightbox-counter" id="lightboxCounter"></div>
+</div>
+
+<div class="overlay" id="cameraOverlay" aria-hidden="true" role="dialog" aria-label="Take a photo">
+  <div class="modal camera-modal">
+    <h3>Take photo</h3>
+    <video id="cameraVideo" autoplay playsinline muted></video>
+    <p class="modal-status" id="cameraStatus"></p>
+    <div class="modal-actions">
+      <button class="btn" id="cameraCancelBtn" type="button">Cancel</button>
+      <button class="btn primary" id="cameraSnapBtn" type="button">Capture</button>
+    </div>
+  </div>
 </div>
 
 <script src="https://unpkg.com/vis-network/standalone/umd/vis-network.min.js"></script>

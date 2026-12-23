@@ -113,6 +113,7 @@
   let baseTranscript = '';
   let pendingImages = [];
   const imageInput = document.getElementById('imageInput');
+  const cameraInput = document.getElementById('cameraInput');
   const imagePreview = document.getElementById('imagePreview');
 
   function updateSaveState(){
@@ -143,10 +144,71 @@
     updateSaveState();
   }
 
-  imageInput.addEventListener('change', () => {
-    pendingImages.push(...imageInput.files);
-    imageInput.value = '';
+  function handleImageSelect(input) {
+    pendingImages.push(...input.files);
+    input.value = '';
     renderImagePreviews();
+  }
+
+  imageInput.addEventListener('change', () => handleImageSelect(imageInput));
+  if (cameraInput) cameraInput.addEventListener('change', () => handleImageSelect(cameraInput));
+
+  const cameraBtn = document.getElementById('cameraBtn');
+  const cameraOverlay = document.getElementById('cameraOverlay');
+  const cameraVideo = document.getElementById('cameraVideo');
+  const cameraStatus = document.getElementById('cameraStatus');
+  const cameraCancelBtn = document.getElementById('cameraCancelBtn');
+  const cameraSnapBtn = document.getElementById('cameraSnapBtn');
+  let cameraStream = null;
+
+  function stopCameraModal() {
+    if (cameraStream) {
+      cameraStream.getTracks().forEach(t => t.stop());
+      cameraStream = null;
+    }
+    if (cameraVideo) cameraVideo.srcObject = null;
+    if (cameraOverlay) {
+      cameraOverlay.classList.remove('open');
+      cameraOverlay.setAttribute('aria-hidden', 'true');
+    }
+  }
+
+  if (cameraBtn) {
+    cameraBtn.addEventListener('click', async () => {
+      const isMobile = window.matchMedia('(max-width: 720px), (pointer: coarse)').matches;
+      if (isMobile || !navigator.mediaDevices?.getUserMedia) {
+        cameraInput?.click();
+        return;
+      }
+      cameraStatus.textContent = '';
+      cameraStatus.className = 'modal-status';
+      cameraOverlay.classList.add('open');
+      cameraOverlay.setAttribute('aria-hidden', 'false');
+      try {
+        cameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+        cameraVideo.srcObject = cameraStream;
+      } catch (e) {
+        cameraStatus.textContent = 'Camera access denied — use Gallery / Files instead.';
+        cameraStatus.className = 'modal-status bad';
+      }
+    });
+  }
+
+  cameraCancelBtn?.addEventListener('click', stopCameraModal);
+  cameraOverlay?.addEventListener('click', e => { if (e.target === cameraOverlay) stopCameraModal(); });
+  cameraSnapBtn?.addEventListener('click', () => {
+    if (!cameraVideo.videoWidth) return;
+    const canvas = document.createElement('canvas');
+    canvas.width = cameraVideo.videoWidth;
+    canvas.height = cameraVideo.videoHeight;
+    canvas.getContext('2d').drawImage(cameraVideo, 0, 0);
+    canvas.toBlob(blob => {
+      if (!blob) return;
+      const file = new File([blob], `photo-${Date.now()}.jpg`, { type: 'image/jpeg' });
+      pendingImages.push(file);
+      renderImagePreviews();
+      stopCameraModal();
+    }, 'image/jpeg', 0.9);
   });
 
   async function compressImage(file, maxSize = 1600, quality = 0.82) {
