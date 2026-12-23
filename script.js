@@ -387,7 +387,8 @@
     logEl.innerHTML = data.map(row=>{
       const d = new Date(row.entry_date + 'T00:00:00');
       const dateStr = d.toLocaleDateString(undefined,{weekday:'short', month:'short', day:'numeric', year:'numeric'});
-      const text = row.transcript ? `<div class="entry-text">${escapeHtml(row.transcript)}</div>` : '';
+      const displayText = row.audio_transcript || row.transcript;
+      const text = displayText ? `<div class="entry-text">${escapeHtml(displayText)}</div>` : '';
       const audio = row.audio_url ? `<audio controls src="${row.audio_url}"></audio>` : '';
       const imgsList = (imagesByEntry[row.id] || [])
         .map(url => `<img class="entry-img" src="${url}" loading="lazy" alt="Entry photo">`)
