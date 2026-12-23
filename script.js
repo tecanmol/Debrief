@@ -129,19 +129,25 @@
 
   async function compressImage(file, maxSize = 1600, quality = 0.82) {
     const bitmap = await createImageBitmap(file);
-    const scale = Math.min(1, maxSize / Math.max(bitmap.width, bitmap.height));
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.round(bitmap.width * scale);
-    canvas.height = Math.round(bitmap.height * scale);
-    const ctx = canvas.getContext('2d');
-    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    return new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', quality));
+    try {
+      const scale = Math.min(1, maxSize / Math.max(bitmap.width, bitmap.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(bitmap.width * scale);
+      canvas.height = Math.round(bitmap.height * scale);
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', quality));
+      if (!blob) throw new Error('canvas.toBlob returned null');
+      return blob;
+    } finally {
+      bitmap.close();
+    }
   }
 
   async function uploadPendingImages(entryId){
     for (const file of pendingImages){
       let uploadFile = file;
-      const ext = file.name.split('.').pop().toLowerCase();
+      let ext = file.name.split('.').pop().toLowerCase();
       try {
         uploadFile = await compressImage(file);
         ext = 'jpg';
@@ -153,7 +159,7 @@
 
       const {error: upErr} = await sb.storage
         .from('entry-images')
-        .upload(path, file, { contentType: file.type });
+        .upload(path, uploadFile, { contentType: uploadFile.type || file.type });
       if(upErr){
         console.error('Image upload failed:', upErr);
         continue;
@@ -310,6 +316,12 @@
       recStatus.textContent = 'Save failed: ' + error.message;
     }else{
       await uploadPendingImages(entry.id);
+      sb.functions.invoke('extract-entry', { body: { entry_id: entry.id } })
+        .then(({ data, error }) => {
+          if (error) console.error('extraction failed', error);
+          else console.log('extraction done', data);
+          fetchEntries();
+        });
       transcriptEl.value = '';
       audioBlob = null;
       fetchEntries();
@@ -365,6 +377,13 @@
       (imagesByEntry[r.entry_id] ||= []).push(url);
     });
 
+    const { data: extractionRows } = await sb
+      .from('extractions')
+      .select('*')
+      .in('entry_id', entryIds);
+    const extractionByEntry = {};
+    (extractionRows || []).forEach(r => { extractionByEntry[r.entry_id] = r; });
+
     logEl.innerHTML = data.map(row=>{
       const d = new Date(row.entry_date + 'T00:00:00');
       const dateStr = d.toLocaleDateString(undefined,{weekday:'short', month:'short', day:'numeric', year:'numeric'});
@@ -374,11 +393,19 @@
         .map(url => `<img class="entry-img" src="${url}" loading="lazy" alt="Entry photo">`)
         .join('');
       const imgs = imgsList ? `<div class="entry-images">${imgsList}</div>` : '';
+      const x = extractionByEntry[row.id];
+      const chips = x ? [...(x.people||[]), ...(x.places||[]), ...(x.topics||[])]
+        .map(c => `<span class="chip">${escapeHtml(c)}</span>`).join('') : '';
+      const loops = x && x.open_loops?.length
+        ? `<div class="loops">↻ ${x.open_loops.map(escapeHtml).join(' · ')}</div>` : '';
+      const meta = x ? `<div class="entry-meta">${escapeHtml(x.summary || '')}</div>
+        <div class="chips">${chips}</div>${loops}` : '';
       return `<div class="entry" data-entry-date="${row.entry_date}">
         <div class="entry-date">${dateStr}</div>
         ${text}
         ${audio}
         ${imgs}
+        ${meta}
       </div>`;
     }).join('');
   }
