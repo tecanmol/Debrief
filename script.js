@@ -32,6 +32,14 @@
     }catch(e){ return false; }
   }
 
+  const connectBanner = document.getElementById('connectBanner');
+  const connectBannerBtn = document.getElementById('connectBannerBtn');
+  if (connectBannerBtn) connectBannerBtn.addEventListener('click', openModal);
+
+  function updateConnectBanner(){
+    if (connectBanner) connectBanner.hidden = !!sb;
+  }
+
   function loadConfig(){
     try{
       const raw = localStorage.getItem('debrief-supabase-config');
@@ -45,6 +53,7 @@
         }
       }
     }catch(e){ /* no config yet, or storage unavailable */ }
+    updateConnectBanner();
   }
 
   saveConfigBtn.addEventListener('click', async ()=>{
@@ -72,9 +81,10 @@
         localStorage.setItem('debrief-supabase-config', JSON.stringify({url, key}));
       }catch(e){}
       fetchEntries();
+      updateConnectBanner();
       loadLoops();
       loadHeatmap();
-      loadGraph();
+      markGraphDirty();
       setTimeout(closeModalFn, 700);
     }
   });
@@ -325,7 +335,7 @@
           fetchEntries();
           loadLoops();
           loadHeatmap();
-          loadGraph();
+          markGraphDirty();
         });
       transcriptEl.value = '';
       audioBlob = null;
@@ -431,7 +441,45 @@
         ${meta}
       </div>`;
     }).join('');
+
+    renderRecentEntries(data, extractionByEntry);
+    applyLogFilter();
   }
+
+  function renderRecentEntries(data, extractionByEntry){
+    const section = document.getElementById('recentSection');
+    const container = document.getElementById('recentEntries');
+    if (!section || !container) return;
+    const recent = (data || []).slice(0, 3);
+    if (!recent.length) {
+      section.hidden = true;
+      return;
+    }
+    section.hidden = false;
+    container.innerHTML = recent.map(row => {
+      const x = extractionByEntry[row.id];
+      const preview = x?.summary || row.audio_transcript || row.transcript || '(voice / photo entry)';
+      return `<button type="button" class="recent-item" data-entry="${row.id}">
+        <span class="recent-date">${row.entry_date}</span>
+        <span class="recent-text">${escapeHtml(preview)}</span>
+      </button>`;
+    }).join('');
+    container.querySelectorAll('.recent-item').forEach(btn => {
+      btn.addEventListener('click', () => scrollToEntry(btn.dataset.entry));
+    });
+  }
+
+  const logFilterEl = document.getElementById('logFilter');
+  function applyLogFilter(){
+    if (!logFilterEl) return;
+    const q = logFilterEl.value.trim().toLowerCase();
+    document.querySelectorAll('#log .entry').forEach(el => {
+      if (!q) { el.hidden = false; return; }
+      const hay = ((el.textContent || '') + ' ' + (el.dataset.entryDate || '')).toLowerCase();
+      el.hidden = !hay.includes(q);
+    });
+  }
+  if (logFilterEl) logFilterEl.addEventListener('input', applyLogFilter);
 
   function escapeHtml(s){
     return s.replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -515,11 +563,64 @@
     else if(e.key === 'ArrowRight') stepLightbox(1);
   });
 
+  // ---------- View / tab navigation ----------
+  const VALID_VIEWS = ['today', 'ask', 'map', 'log'];
+  const appWrap = document.getElementById('appWrap');
+  const tabButtons = document.querySelectorAll('.tab[data-view]');
+  const viewPanels = document.querySelectorAll('.view[data-view-panel]');
+  let currentView = 'today';
+  let graphDirty = true;
+
+  function markGraphDirty(){
+    graphDirty = true;
+    if (currentView === 'map') {
+      loadGraph();
+    }
+  }
+
+  function setView(name, updateHash = true){
+    if (!VALID_VIEWS.includes(name)) name = 'today';
+    currentView = name;
+    tabButtons.forEach(btn => {
+      const active = btn.dataset.view === name;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+    viewPanels.forEach(panel => {
+      panel.classList.toggle('active', panel.dataset.viewPanel === name);
+    });
+    if (appWrap) appWrap.classList.toggle('wide', name === 'map');
+    if (updateHash && location.hash !== '#' + name) {
+      history.replaceState(null, '', '#' + name);
+    }
+    if (name === 'map') {
+      requestAnimationFrame(() => {
+        if (graphDirty) {
+          loadGraph();
+        } else if (graphNetwork) {
+          graphNetwork.redraw();
+          graphNetwork.fit({ animation: false });
+        }
+      });
+    }
+  }
+
+  tabButtons.forEach(btn => {
+    btn.addEventListener('click', () => setView(btn.dataset.view));
+  });
+  const viewAllLogBtn = document.getElementById('viewAllLogBtn');
+  if (viewAllLogBtn) viewAllLogBtn.addEventListener('click', () => setView('log'));
+  window.addEventListener('hashchange', () => {
+    const hashView = location.hash.replace('#', '');
+    if (VALID_VIEWS.includes(hashView)) setView(hashView, false);
+  });
+
   // ---------- Ask Debrief ----------
   const askInput = document.getElementById('askInput');
   const askBtn = document.getElementById('askBtn');
   const askAnswer = document.getElementById('askAnswer');
   const askSources = document.getElementById('askSources');
+  const askPrompts = document.getElementById('askPrompts');
 
   function renderAnswer(text) {
     // escape first, then apply the little markdown Gemini emits
@@ -537,6 +638,7 @@
     askBtn.textContent = 'Thinking…';
     askAnswer.innerHTML = '';
     askSources.innerHTML = '';
+    if (askPrompts) askPrompts.hidden = true;
     try {
       const { data, error } = await sb.functions.invoke('ask-debrief', {
         body: { question },
@@ -547,19 +649,12 @@
         `<button class="chip source-chip" data-entry="${s.entry_id}" title="${escapeHtml(s.summary || '')}">${s.entry_date}</button>`
       ).join('');
       askSources.querySelectorAll('.source-chip').forEach(chip => {
-        chip.addEventListener('click', () => {
-          const target = document.getElementById('entry-' + chip.dataset.entry);
-          if (!target) return;
-          target.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          target.classList.remove('entry-highlight');
-          void target.offsetWidth;
-          target.classList.add('entry-highlight');
-          setTimeout(() => target.classList.remove('entry-highlight'), 1600);
-        });
+        chip.addEventListener('click', () => scrollToEntry(chip.dataset.entry));
       });
     } catch (e) {
       console.error('ask failed', e);
       askAnswer.textContent = 'Something went wrong — check the console.';
+      if (askPrompts) askPrompts.hidden = false;
     } finally {
       askBtn.disabled = false;
       askBtn.textContent = 'Ask';
@@ -568,6 +663,14 @@
 
   askBtn.addEventListener('click', askDebrief);
   askInput.addEventListener('keydown', e => { if (e.key === 'Enter') askDebrief(); });
+  if (askPrompts) {
+    askPrompts.querySelectorAll('.ask-prompt-chip').forEach(chip => {
+      chip.addEventListener('click', () => {
+        askInput.value = chip.textContent;
+        askDebrief();
+      });
+    });
+  }
 
   // ---------- Map of my days ----------
   const TYPE_COLORS = {
@@ -577,19 +680,28 @@
   let graphNetwork = null;
 
   function scrollToEntry(entryId) {
-    const target = document.getElementById('entry-' + entryId);
-    if (!target) return;
-    target.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    target.classList.remove('entry-highlight');
-    void target.offsetWidth;
-    target.classList.add('entry-highlight');
-    setTimeout(() => target.classList.remove('entry-highlight'), 1600);
+    setView('log');
+    requestAnimationFrame(() => {
+      let target = document.getElementById('entry-' + entryId);
+      if (target && target.hidden && logFilterEl) {
+        logFilterEl.value = '';
+        applyLogFilter();
+      }
+      target = document.getElementById('entry-' + entryId);
+      if (!target) return;
+      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      target.classList.remove('entry-highlight');
+      void target.offsetWidth;
+      target.classList.add('entry-highlight');
+      setTimeout(() => target.classList.remove('entry-highlight'), 1600);
+    });
   }
 
   async function loadGraph() {
     if (!sb || typeof vis === 'undefined') return;
     const container = document.getElementById('graph');
     if (!container) return;
+    graphDirty = false;
 
     const { data, error } = await sb
       .from('extractions')
@@ -734,27 +846,37 @@
 
     const { data, error } = await sb
       .from('open_loops')
-      .select('id, text, created_at, journal_entries(entry_date)')
+      .select('id, entry_id, text, created_at, journal_entries(entry_date)')
       .eq('status', 'open')
       .order('created_at', { ascending: true });
     if (error) { console.error('loops failed', error); return; }
+
+    const tabBadge = document.getElementById('loopsTabBadge');
+    if (tabBadge) {
+      tabBadge.textContent = data.length ? String(data.length) : '';
+      tabBadge.hidden = !data.length;
+    }
 
     countEl.textContent = data.length ? `(${data.length})` : '';
     list.innerHTML = data.length ? '' : '<p class="loop-empty">All clear. 🎉</p>';
 
     for (const loop of data) {
       const age = Math.floor((Date.now() - new Date(loop.created_at)) / 86400000);
+      const dateLabel = `${loop.journal_entries?.entry_date ?? ''}${age > 0 ? ` · ${age}d old` : ''}`;
       const row = document.createElement('div');
       row.className = 'loop-row';
       row.innerHTML = `
         <span class="loop-text">↻ ${escapeHtml(loop.text)}
-          <small>[${loop.journal_entries?.entry_date ?? ''}${age > 0 ? ` · ${age}d old` : ''}]</small>
+          <button type="button" class="loop-date-link" data-entry="${loop.entry_id}">[${dateLabel}]</button>
         </span>
         <span class="loop-actions">
           <button type="button" data-act="done">Done</button>
           <button type="button" data-act="dismissed">Dismiss</button>
         </span>`;
-      row.querySelectorAll('button').forEach(btn =>
+      row.querySelector('.loop-date-link')?.addEventListener('click', () => {
+        scrollToEntry(loop.entry_id);
+      });
+      row.querySelectorAll('.loop-actions button').forEach(btn =>
         btn.addEventListener('click', async () => {
           btn.disabled = true;
           await sb.from('open_loops')
@@ -770,5 +892,18 @@
   loadConfig();
   loadLoops();
   loadHeatmap();
-  loadGraph();
+  const initialHash = location.hash.replace('#', '');
+  setView(VALID_VIEWS.includes(initialHash) ? initialHash : 'today', false);
+
+  if (new URLSearchParams(location.search).get('action') === 'record') {
+    setView('today');
+    recBtn.scrollIntoView({ block: 'center' });
+    recBtn.classList.add('pulse');
+    recBtn.focus();
+    recBtn.addEventListener('click', () => recBtn.classList.remove('pulse'), { once: true });
+  }
+
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('./sw.js').catch(console.warn);
+  }
 })();

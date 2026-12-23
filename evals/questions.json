@@ -1,0 +1,22 @@
+[
+  {"q": "What was I learning about LangChain in August?",
+   "expected_dates": ["2026-08-03","2026-08-06","2026-08-07","2026-08-11","2026-08-17"],
+   "must_contain": ["LangChain"]},
+  {"q": "When did I learn about persistence in Neo4j?",
+   "expected_dates": ["2026-08-19"], "must_contain": ["Neo4j"]},
+  {"q": "When did I waste half a day and what did I learn after?",
+   "expected_dates": ["2026-08-16"], "must_contain": []},
+  {"q": "What did I study about output parsers?",
+   "expected_dates": ["2026-08-06"], "must_contain": ["parser"]},
+  {"q": "When did I build a currency conversion agent?",
+   "expected_dates": ["2026-08-12"], "must_contain": ["currency"]},
+  {"q": "What do I need to show Krish and what is not ready?",
+   "expected_dates": ["2026-12-23"], "must_contain": ["Krish", "MedGuard"]},
+  {"q": "What did I learn about transformers and regression trees?",
+   "expected_dates": ["2026-08-14"], "must_contain": ["transformer"]},
+  {"q": "When did I experiment with chatbots and thread IDs?",
+   "expected_dates": ["2026-08-18"], "must_contain": []},
+  {"q": "What was my trip to Japan like?", "should_refuse": true},
+  {"q": "What is my salary?", "should_refuse": true},
+  {"q": "When did I buy a car?", "should_refuse": true}
+]

@@ -4,14 +4,17 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Debrief — daily voice log</title>
+<meta name="theme-color" content="#12141c">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<div class="wrap">
-  <header>
+<div class="wrap" id="appWrap">
+  <header class="app-header">
     <div>
       <p class="eyebrow">Daily debrief</p>
       <h1>What happened today</h1>
@@ -20,92 +23,149 @@
     <button class="gear" id="settingsBtn" title="Supabase settings" aria-label="Settings">⚙</button>
   </header>
 
-  <section class="recorder">
-    <div class="rec-row">
-      <button class="rec-btn" id="recBtn" aria-label="Start recording">
-        <span class="rec-ring"></span>
-        <span class="dot"></span>
-      </button>
-      <div class="rec-meta">
-        <div class="rec-status" id="recStatus">Ready when you are</div>
-        <div class="rec-hint" id="recHint">Tap to talk through your day</div>
+  <nav class="tabs" role="tablist" aria-label="Debrief views">
+    <button class="tab active" type="button" role="tab" aria-selected="true" data-view="today">
+      <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
+      <span>Today</span>
+      <span class="tab-badge" id="loopsTabBadge" hidden></span>
+    </button>
+    <button class="tab" type="button" role="tab" aria-selected="false" data-view="ask">
+      <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+      <span>Ask</span>
+    </button>
+    <button class="tab" type="button" role="tab" aria-selected="false" data-view="map">
+      <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="8" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M8.3 6.8 15.6 7.6M7.2 8.2l3.6 7.5M16.5 10l-3.3 5.9"/></svg>
+      <span>Map</span>
+    </button>
+    <button class="tab" type="button" role="tab" aria-selected="false" data-view="log">
+      <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg>
+      <span>Log</span>
+    </button>
+  </nav>
+
+  <div class="connect-banner" id="connectBanner" hidden>
+    <span>Connect your Supabase project to load entries, open loops, and insights.</span>
+    <button class="btn primary" id="connectBannerBtn" type="button">Connect</button>
+  </div>
+
+  <!-- TODAY -->
+  <div class="view active" data-view-panel="today">
+    <section class="recorder">
+      <div class="rec-row">
+        <button class="rec-btn" id="recBtn" aria-label="Start recording">
+          <span class="rec-ring"></span>
+          <span class="dot"></span>
+        </button>
+        <div class="rec-meta">
+          <div class="rec-status" id="recStatus">Ready when you are</div>
+          <div class="rec-hint" id="recHint">Tap to talk through your day</div>
+        </div>
+        <div class="meter" id="meter">
+          <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+        </div>
       </div>
-      <div class="meter" id="meter">
-        <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+      <textarea class="transcript" id="transcript" placeholder="Your words land here as you talk — or just type it out."></textarea>
+      <div class="image-attach">
+        <label for="imageInput" class="attach-btn">＋ Add photos</label>
+        <input type="file" id="imageInput" accept="image/*" multiple hidden>
+        <div id="imagePreview"></div>
       </div>
-    </div>
-    <textarea class="transcript" id="transcript" placeholder="Your words land here as you talk — or just type it out."></textarea>
-    <!-- //added image attachment section -->
-    <div class="image-attach">
-      <label for="imageInput" class="attach-btn">＋ Add photos</label>
-      <input type="file" id="imageInput" accept="image/*" multiple hidden>
-      <div id="imagePreview"></div>
-    </div>
 
-    <div class="save-row">
-      <button class="btn" id="discardBtn" type="button">Discard</button>
-      <button class="btn primary" id="saveBtn" type="button" disabled>Save entry</button>
-    </div>
-  </section>
+      <div class="save-row">
+        <button class="btn" id="discardBtn" type="button">Discard</button>
+        <button class="btn primary" id="saveBtn" type="button" disabled>Save entry</button>
+      </div>
+    </section>
 
-  <section id="askSection">
-    <h2>Ask Debrief</h2>
-    <div class="ask-row">
-      <input id="askInput" type="text" placeholder="What was I learning in August?" />
-      <button id="askBtn">Ask</button>
-    </div>
-    <div id="askAnswer"></div>
-    <div id="askSources"></div>
-  </section>
+    <section id="loopsSection">
+      <div class="section-head">
+        <h2>Open loops <span id="loopsCount"></span></h2>
+      </div>
+      <div id="loopsList">
+        <p class="loop-empty">Connect your database to see open loops.</p>
+      </div>
+    </section>
 
-  <section id="loopsSection">
-    <h2>Open loops <span id="loopsCount"></span></h2>
-    <div id="loopsList"></div>
-  </section>
+    <section id="recentSection" hidden>
+      <div class="section-head">
+        <h2>Recent</h2>
+        <button class="link-btn" id="viewAllLogBtn" type="button">View all →</button>
+      </div>
+      <div id="recentEntries"></div>
+    </section>
+  </div>
 
-  <section id="timelineSection">
-    <h2>Timeline</h2>
-    <div id="heatmap"></div>
-    <p class="map-legend heatmap-legend">
-      <span>drained</span>
-      <span class="hm-cell" style="background:#f4a261"></span>
-      <span class="hm-cell" style="background:#e9c46a"></span>
-      <span class="hm-cell" style="background:#a7c957"></span>
-      <span class="hm-cell" style="background:#6a994e"></span>
-      <span class="hm-cell" style="background:#386641"></span>
-      <span>flying · dim = no entry</span>
-    </p>
-    <div id="heatmapDetail"></div>
-  </section>
+  <!-- ASK -->
+  <div class="view" data-view-panel="ask">
+    <section id="askSection">
+      <h2>Ask Debrief</h2>
+      <p class="section-sub">Search your journal by meaning or timeframe. Every claim cites its entry date.</p>
+      <div class="ask-row">
+        <input id="askInput" type="text" placeholder="What was I learning in August?" />
+        <button id="askBtn" type="button">Ask</button>
+      </div>
+      <div class="ask-prompts" id="askPrompts">
+        <button type="button" class="ask-prompt-chip">What gave me energy lately?</button>
+        <button type="button" class="ask-prompt-chip">What am I still putting off?</button>
+        <button type="button" class="ask-prompt-chip">What was I learning in August?</button>
+      </div>
+      <div id="askAnswer"></div>
+      <div id="askSources"></div>
+    </section>
+  </div>
 
-  <section id="mapSection">
-    <h2>Map of my days</h2>
-    <p class="map-legend">
-      <span><i style="color:#e07a5f">●</i> people</span>
-      <span><i style="color:#81b29a">●</i> places</span>
-      <span><i style="color:#f2cc8f">●</i> projects</span>
-      <span><i style="color:#6d8ea0">●</i> topics</span>
-      <span class="map-hint">— click a node</span>
-    </p>
-    <div id="graph"></div>
-    <div id="graphDetail"></div>
-  </section>
+  <!-- MAP -->
+  <div class="view" data-view-panel="map">
+    <section id="timelineSection">
+      <h2>Timeline</h2>
+      <div id="heatmap"></div>
+      <p class="map-legend heatmap-legend">
+        <span>drained</span>
+        <span class="hm-cell" style="background:#f4a261"></span>
+        <span class="hm-cell" style="background:#e9c46a"></span>
+        <span class="hm-cell" style="background:#a7c957"></span>
+        <span class="hm-cell" style="background:#6a994e"></span>
+        <span class="hm-cell" style="background:#386641"></span>
+        <span>flying · dim = no entry</span>
+      </p>
+      <div id="heatmapDetail"></div>
+    </section>
 
-  <section>
-    <div class="log-head">
-      <h2>The log</h2>
-      <span class="log-count" id="logCount"></span>
-    </div>
-    <div class="log" id="log">
-      <p class="empty">Connect your database to see past entries.</p>
-    </div>
-  </section>
+    <section id="mapSection">
+      <h2>Map of my days</h2>
+      <p class="map-legend">
+        <span><i style="color:#e07a5f">●</i> people</span>
+        <span><i style="color:#81b29a">●</i> places</span>
+        <span><i style="color:#f2cc8f">●</i> projects</span>
+        <span><i style="color:#6d8ea0">●</i> topics</span>
+        <span class="map-hint">— click a node</span>
+      </p>
+      <div id="graph"></div>
+      <div id="graphDetail"></div>
+    </section>
+  </div>
+
+  <!-- LOG -->
+  <div class="view" data-view-panel="log">
+    <section>
+      <div class="log-head">
+        <h2>The log</h2>
+        <span class="log-count" id="logCount"></span>
+      </div>
+      <div class="log-filter-row">
+        <input id="logFilter" type="search" placeholder="Filter by keyword, person, topic, or date…" autocomplete="off">
+      </div>
+      <div class="log" id="log">
+        <p class="empty">Connect your database to see past entries.</p>
+      </div>
+    </section>
+  </div>
 </div>
 
 <div class="overlay" id="overlay">
   <div class="modal">
     <h3>Connect Supabase</h3>
-    <p>Paste your project URL and anon key. Stored only in this artifact's private storage — never sent anywhere but your own database.</p>
+    <p>Paste your project URL and anon key. Stored only in this browser's private storage — never sent anywhere but your own database.</p>
     <div class="field">
       <label for="sbUrl">Project URL</label>
       <input id="sbUrl" type="text" placeholder="https://xxxx.supabase.co" autocomplete="off">

@@ -127,11 +127,13 @@ Question: ${question}` }] }],
       `[${r.entry_date}] ${r.summary ?? ""}\n${r.transcript ?? ""}`
     ).join("\n\n---\n\n");
 
-    const answer = await gemini({
+    const REFUSAL_TEXT = "I couldn't find any journal entries about that.";
+    const answer = (await gemini({
       contents: [{ parts: [{ text:
         `Answer the question using ONLY the journal entries below.
 Cite every claim with its entry date like [2026-08-19].
-If the entries don't answer it, say so plainly. Be concise and specific.
+If the entries do not answer the question, reply exactly: ${REFUSAL_TEXT}
+Be concise and specific.
 Today is ${today}.
 
 Question: ${question}
@@ -139,12 +141,14 @@ Question: ${question}
 Entries:
 ${context}` }] }],
       generationConfig: { temperature: 0.2 },
-    });
+    })).trim();
+
+    const isRefusal = answer === REFUSAL_TEXT;
 
     return Response.json({
       answer,
       parsed,
-      sources: rows.map((r: any) => ({
+      sources: isRefusal ? [] : rows.map((r: any) => ({
         entry_id: r.entry_id,
         entry_date: r.entry_date,
         summary: r.summary,
