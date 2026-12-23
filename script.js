@@ -1,7 +1,8 @@
 (function(){
   const todayLabelEl = document.getElementById('todayLabel');
   const today = new Date();
-  todayLabelEl.textContent = today.toLocaleDateString(undefined,{weekday:'long', month:'long', day:'numeric', year:'numeric'});
+  const baseDateLabel = today.toLocaleDateString(undefined,{weekday:'long', month:'long', day:'numeric', year:'numeric'});
+  todayLabelEl.textContent = baseDateLabel;
 
   // ---------- Supabase config ----------
   // No credentials are hardcoded here on purpose — this file is deployed publicly on GitHub Pages.
@@ -83,6 +84,7 @@
       fetchEntries();
       updateConnectBanner();
       loadLoops();
+      loadTodayRail();
       loadHeatmap();
       markGraphDirty();
       setTimeout(closeModalFn, 700);
@@ -415,36 +417,104 @@
       });
     }
 
-    logEl.innerHTML = data.map(row=>{
-      const d = new Date(row.entry_date + 'T00:00:00');
-      const dateStr = d.toLocaleDateString(undefined,{weekday:'short', month:'short', day:'numeric', year:'numeric'});
-      const displayText = row.audio_transcript || row.transcript;
-      const text = displayText ? `<div class="entry-text">${escapeHtml(displayText)}</div>` : '';
-      const audioSrc = row.audio_url ? signedAudioByPath.get(parseAudioPath(row.audio_url)) : null;
-      const audio = audioSrc ? `<audio controls src="${audioSrc}"></audio>` : '';
-      const imgsList = (imagesByEntry[row.id] || [])
-        .map(url => `<img class="entry-img" src="${url}" loading="lazy" alt="Entry photo">`)
-        .join('');
-      const imgs = imgsList ? `<div class="entry-images">${imgsList}</div>` : '';
-      const x = extractionByEntry[row.id];
-      const chips = x ? [...(x.people||[]), ...(x.places||[]), ...(x.topics||[])]
-        .map(c => `<span class="chip">${escapeHtml(c)}</span>`).join('') : '';
-      const loops = x && x.open_loops?.length
-        ? `<div class="loops">↻ ${x.open_loops.map(escapeHtml).join(' · ')}</div>` : '';
-      const meta = x ? `<div class="entry-meta">${escapeHtml(x.summary || '')}</div>
-        <div class="chips">${chips}</div>${loops}` : '';
-      return `<div class="entry" id="entry-${row.id}" data-entry-date="${row.entry_date}">
-        <div class="entry-date">${dateStr}</div>
-        ${text}
-        ${audio}
-        ${imgs}
-        ${meta}
-      </div>`;
-    }).join('');
+    const audioByEntry = {};
+    for (const row of data) {
+      if (row.audio_url) {
+        audioByEntry[row.id] = signedAudioByPath.get(parseAudioPath(row.audio_url)) || null;
+      }
+    }
 
+    window._logCache = { entries: data, extractionByEntry, imagesByEntry, audioByEntry };
+    renderLog();
     renderRecentEntries(data, extractionByEntry);
-    applyLogFilter();
   }
+
+  const ENERGY_LABEL = ['', 'Drained', 'Low', 'Steady', 'Good', 'Flying'];
+  const CHIP_COLORS = { people: '#e07a5f', places: '#81b29a', projects: '#f2cc8f', topics: '#6d8ea0' };
+  let activeLogFilter = 'all';
+
+  function entryCard(row, ex, imgs, audioSrc) {
+    const chips = [];
+    if (ex) for (const type of ['people', 'places', 'projects', 'topics'])
+      for (const label of ex[type] || [])
+        chips.push(`<span class="chip"><span class="chip-dot" style="background:${CHIP_COLORS[type]}"></span>${escapeHtml(label)}</span>`);
+
+    const meta = [
+      row.audio_url ? '<span class="meta-item">🎙 voice</span>' : '',
+      imgs.length ? `<span class="meta-item">🖼 ${imgs.length} photo${imgs.length > 1 ? 's' : ''}</span>` : '',
+      ex?.open_loops?.length ? `<span class="meta-item amber">↻ ${ex.open_loops.length} open loop${ex.open_loops.length > 1 ? 's' : ''}</span>` : '',
+    ].filter(Boolean).join('');
+
+    const moodPart = ex?.mood ? ` · ${escapeHtml(ex.mood)}` : '';
+    const energyPart = ex?.energy && ENERGY_LABEL[ex.energy] ? ` · ${ENERGY_LABEL[ex.energy]} energy` : '';
+    const titleText = ex?.summary || row.audio_transcript || row.transcript || '(no transcript)';
+    const bodyText = row.audio_transcript || row.transcript || '';
+    const imgsHtml = imgs.length
+      ? `<div class="entry-images">${imgs.map(u => `<img class="entry-img" loading="lazy" src="${u}" alt="Entry photo">`).join('')}</div>`
+      : '';
+
+    return `
+    <article class="entry-card" id="entry-${row.id}" data-entry-date="${row.entry_date}">
+      <button class="entry-head" type="button" onclick="this.parentElement.classList.toggle('open')">
+        <span class="entry-meta-line">${row.entry_date}${moodPart}${energyPart}</span>
+        <span class="entry-title">${escapeHtml(titleText)}</span>
+        ${chips.length ? `<span class="chip-row">${chips.join('')}</span>` : ''}
+        ${meta ? `<span class="meta-row">${meta}</span>` : ''}
+      </button>
+      <div class="entry-body">
+        ${bodyText ? `<p>${escapeHtml(bodyText)}</p>` : ''}
+        ${audioSrc ? `<audio controls preload="none" src="${audioSrc}"></audio>` : ''}
+        ${imgsHtml}
+      </div>
+    </article>`;
+  }
+
+  const logFilterEl = document.getElementById('logFilter');
+  const logFiltersEl = document.getElementById('logFilters');
+
+  function renderLog() {
+    if (!window._logCache) return;
+    const { entries, extractionByEntry, imagesByEntry, audioByEntry } = window._logCache;
+    const q = logFilterEl ? logFilterEl.value.trim().toLowerCase() : '';
+
+    const visible = entries.filter(row => {
+      const ex = extractionByEntry[row.id];
+      const imgs = imagesByEntry[row.id] || [];
+      if (activeLogFilter === 'voice' && !row.audio_url) return false;
+      if (activeLogFilter === 'photos' && !imgs.length) return false;
+      if (activeLogFilter === 'loops' && !ex?.open_loops?.length) return false;
+      if (!q) return true;
+      const hay = [
+        row.entry_date, row.transcript, row.audio_transcript,
+        ex?.summary, ...(ex?.people || []), ...(ex?.places || []),
+        ...(ex?.projects || []), ...(ex?.topics || [])
+      ].filter(Boolean).join(' ').toLowerCase();
+      return hay.includes(q);
+    });
+
+    let html = '', lastMonth = '';
+    for (const row of visible) {
+      const month = new Date(row.entry_date + 'T12:00')
+        .toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+      if (month !== lastMonth) { html += `<h3 class="month-head">${month}</h3>`; lastMonth = month; }
+      html += entryCard(row, extractionByEntry[row.id], imagesByEntry[row.id] || [], audioByEntry[row.id] || null);
+    }
+    logEl.innerHTML = html || '<p class="empty-note">No entries match.</p>';
+    logCountEl.textContent = visible.length === entries.length
+      ? `${entries.length} entr${entries.length === 1 ? 'y' : 'ies'}`
+      : `${visible.length} of ${entries.length}`;
+  }
+
+  if (logFiltersEl) {
+    logFiltersEl.addEventListener('click', e => {
+      const btn = e.target.closest('button');
+      if (!btn) return;
+      logFiltersEl.querySelectorAll('button').forEach(b => b.classList.toggle('active', b === btn));
+      activeLogFilter = btn.dataset.filter;
+      renderLog();
+    });
+  }
+  if (logFilterEl) logFilterEl.addEventListener('input', renderLog);
 
   function renderRecentEntries(data, extractionByEntry){
     const section = document.getElementById('recentSection');
@@ -468,18 +538,6 @@
       btn.addEventListener('click', () => scrollToEntry(btn.dataset.entry));
     });
   }
-
-  const logFilterEl = document.getElementById('logFilter');
-  function applyLogFilter(){
-    if (!logFilterEl) return;
-    const q = logFilterEl.value.trim().toLowerCase();
-    document.querySelectorAll('#log .entry').forEach(el => {
-      if (!q) { el.hidden = false; return; }
-      const hay = ((el.textContent || '') + ' ' + (el.dataset.entryDate || '')).toLowerCase();
-      el.hidden = !hay.includes(q);
-    });
-  }
-  if (logFilterEl) logFilterEl.addEventListener('input', applyLogFilter);
 
   function escapeHtml(s){
     return s.replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -540,7 +598,7 @@
     }else{
       const entryDate = img.closest('.entry')?.dataset.entryDate;
       if(entryDate){
-        groupImgs = Array.from(document.querySelectorAll(`.entry[data-entry-date="${entryDate}"] .entry-img`));
+        groupImgs = Array.from(document.querySelectorAll(`[data-entry-date="${entryDate}"] .entry-img`));
       }else{
         groupImgs = [img];
       }
@@ -589,7 +647,7 @@
     viewPanels.forEach(panel => {
       panel.classList.toggle('active', panel.dataset.viewPanel === name);
     });
-    if (appWrap) appWrap.classList.toggle('wide', name === 'map');
+    if (appWrap) appWrap.classList.toggle('wide', name === 'map' || name === 'today');
     if (updateHash && location.hash !== '#' + name) {
       history.replaceState(null, '', '#' + name);
     }
@@ -624,10 +682,15 @@
 
   function renderAnswer(text) {
     // escape first, then apply the little markdown Gemini emits
-    return escapeHtml(text)
-      .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-      .replace(/^\* /gm, '• ')
-      .replace(/\n/g, '<br>');
+    const lines = escapeHtml(text).split('\n').map(line => {
+      const trimmed = line.trim();
+      const heading = trimmed.match(/^\*\*(.+?)\*\*$/);
+      if (heading) return `<h3>${heading[1]}</h3>`;
+      return line
+        .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+        .replace(/^\* /, '• ');
+    });
+    return lines.join('<br>').replace(/(<\/h3>)<br>|<br>(<h3>)/g, '$1$2');
   }
 
   async function askDebrief() {
@@ -635,7 +698,7 @@
     const question = askInput.value.trim();
     if (!question) return;
     askBtn.disabled = true;
-    askBtn.textContent = 'Thinking…';
+    askBtn.innerHTML = '<span class="material-symbols-outlined" aria-hidden="true">hourglass_top</span>';
     askAnswer.innerHTML = '';
     askSources.innerHTML = '';
     if (askPrompts) askPrompts.hidden = true;
@@ -646,7 +709,7 @@
       if (error) throw error;
       askAnswer.innerHTML = renderAnswer(data.answer);
       askSources.innerHTML = (data.sources || []).map(s =>
-        `<button class="chip source-chip" data-entry="${s.entry_id}" title="${escapeHtml(s.summary || '')}">${s.entry_date}</button>`
+        `<button type="button" class="chip source-chip" data-entry="${s.entry_id}" title="${escapeHtml(s.summary || '')}"><span class="material-symbols-outlined" aria-hidden="true">calendar_today</span>${s.entry_date}</button>`
       ).join('');
       askSources.querySelectorAll('.source-chip').forEach(chip => {
         chip.addEventListener('click', () => scrollToEntry(chip.dataset.entry));
@@ -657,20 +720,18 @@
       if (askPrompts) askPrompts.hidden = false;
     } finally {
       askBtn.disabled = false;
-      askBtn.textContent = 'Ask';
+      askBtn.innerHTML = '<span class="material-symbols-outlined" aria-hidden="true">arrow_upward</span>';
     }
   }
 
   askBtn.addEventListener('click', askDebrief);
   askInput.addEventListener('keydown', e => { if (e.key === 'Enter') askDebrief(); });
-  if (askPrompts) {
-    askPrompts.querySelectorAll('.ask-prompt-chip').forEach(chip => {
-      chip.addEventListener('click', () => {
-        askInput.value = chip.textContent;
-        askDebrief();
-      });
+  document.querySelectorAll('.suggest').forEach(btn => {
+    btn.addEventListener('click', () => {
+      askInput.value = btn.textContent;
+      askDebrief();
     });
-  }
+  });
 
   // ---------- Map of my days ----------
   const TYPE_COLORS = {
@@ -730,12 +791,18 @@
     setView('log');
     requestAnimationFrame(() => {
       let target = document.getElementById('entry-' + entryId);
-      if (target && target.hidden && logFilterEl) {
-        logFilterEl.value = '';
-        applyLogFilter();
+      if (!target && window._logCache) {
+        activeLogFilter = 'all';
+        if (logFiltersEl) {
+          logFiltersEl.querySelectorAll('button').forEach(b =>
+            b.classList.toggle('active', b.dataset.filter === 'all'));
+        }
+        if (logFilterEl) logFilterEl.value = '';
+        renderLog();
+        target = document.getElementById('entry-' + entryId);
       }
-      target = document.getElementById('entry-' + entryId);
       if (!target) return;
+      target.classList.add('open');
       target.scrollIntoView({ behavior: 'smooth', block: 'center' });
       target.classList.remove('entry-highlight');
       void target.offsetWidth;
@@ -988,6 +1055,13 @@
       .select('entry_id, energy, mood, summary, journal_entries(entry_date)');
     if (error) { console.error('heatmap failed', error); return; }
 
+    const cutoff = new Date(Date.now() - 182 * 864e5).toISOString().slice(0, 10);
+    const recent = (data || []).filter(r => r.journal_entries?.entry_date && r.journal_entries.entry_date >= cutoff);
+    const subEl = document.getElementById('heatmapSub');
+    if (subEl) {
+      subEl.textContent = `${recent.length} reflections in the last 26 weeks`;
+    }
+
     const byDate = new Map();
     for (const row of data || []) {
       const d = row.journal_entries?.entry_date;
@@ -1071,9 +1145,74 @@
     }
   }
 
+  // ---------- Today rail ----------
+  async function loadTodayRail() {
+    if (!sb) return;
+
+    // streak + count from real entry dates
+    const { data: entries } = await sb.from('journal_entries')
+      .select('entry_date').order('entry_date', { ascending: false });
+    if (entries) {
+      const days = new Set(entries.map(e => e.entry_date));
+      let streak = 0;
+      const d = new Date();
+      if (!days.has(d.toLocaleDateString('en-CA'))) d.setDate(d.getDate() - 1);
+      while (days.has(d.toLocaleDateString('en-CA'))) { streak++; d.setDate(d.getDate() - 1); }
+      todayLabelEl.textContent = `${baseDateLabel} · ${streak}-day streak · ${entries.length} entries`;
+    }
+
+    // memory: random extraction older than 14 days
+    const cutoff = new Date(Date.now() - 14 * 864e5).toISOString().slice(0, 10);
+    const { data: old } = await sb.from('extractions')
+      .select('entry_id, summary, journal_entries!inner(entry_date)')
+      .lt('journal_entries.entry_date', cutoff);
+    const body = document.getElementById('memoryBody');
+    if (body) {
+      const validOld = (old || []).filter(r => r.summary && r.journal_entries?.entry_date);
+      if (validOld.length) {
+        const pick = validOld[Math.floor(Math.random() * validOld.length)];
+        body.className = '';
+        body.innerHTML =
+          `<p class="memory-quote">“${escapeHtml(pick.summary)}”</p>
+           <button type="button" class="loop-date-link memory-date" style="margin-left:0" data-entry="${pick.entry_id}">${pick.journal_entries.entry_date}</button>`;
+        body.querySelector('button[data-entry]')?.addEventListener('click', () => {
+          scrollToEntry(pick.entry_id);
+        });
+      } else {
+        body.className = 'memory-empty';
+        body.textContent = 'Older entries will resurface here.';
+      }
+    }
+
+    // mini heatmap: reuse ENERGY_COLORS, 12 weeks
+    const hm = document.getElementById('miniHeatmap');
+    if (hm) {
+      const { data: ex } = await sb.from('extractions')
+        .select('energy, journal_entries(entry_date)');
+      const byDate = {};
+      (ex || []).forEach(r => {
+        const d = r.journal_entries?.entry_date;
+        if (d) byDate[d] = r.energy;
+      });
+      hm.innerHTML = '';
+      const now = new Date(); now.setHours(0, 0, 0, 0);
+      const start = new Date(now);
+      start.setDate(start.getDate() - 83 - start.getDay());
+      for (let day = new Date(start); day <= now; day.setDate(day.getDate() + 1)) {
+        const key = day.toLocaleDateString('en-CA');
+        const cell = document.createElement('div');
+        cell.className = 'hm-cell';
+        cell.style.background = byDate[key] ? ENERGY_COLORS[byDate[key]] : 'rgba(255,255,255,0.06)';
+        cell.title = `${key}${byDate[key] ? ` · energy ${byDate[key]}/5` : ''}`;
+        hm.appendChild(cell);
+      }
+    }
+  }
+
   setIdleUI();
   loadConfig();
   loadLoops();
+  loadTodayRail();
   loadHeatmap();
   const initialHash = location.hash.replace('#', '');
   setView(VALID_VIEWS.includes(initialHash) ? initialHash : 'today', false);
