@@ -24,29 +24,8 @@ const schema = {
   required: ["summary","people","places","projects","topics","mood","energy","decisions","tasks","open_loops"],
 };
 
-Deno.serve(async (req) => {
-  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
-
-  try {
-    const { entry_id } = await req.json();
-    if (!entry_id) throw new Error("entry_id required");
-
-    const sb = createClient(
-      Deno.env.get("SUPABASE_URL")!,
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
-    );
-
-    const { data: entry, error } = await sb
-      .from("journal_entries")
-      .select("id, entry_date, transcript")
-      .eq("id", entry_id)
-      .single();
-    if (error) throw error;
-    if (!entry.transcript) {
-      return Response.json({ skipped: "no transcript" }, { headers: corsHeaders });
-    }
-
-    const prompt = `Extract structured data from this personal journal entry dated ${entry.entry_date}.
+async function extractOne(sb: any, entry: any) {
+  const prompt = `Extract structured data from this personal journal entry dated ${entry.entry_date}.
 Rules:
 - Only include facts actually stated. Never invent people, places or tasks.
 - people: names of people mentioned. places: locations mentioned.
@@ -60,39 +39,85 @@ Rules:
 Entry:
 ${entry.transcript}`;
 
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-goog-api-key": Deno.env.get("GEMINI_API_KEY")!,
-        },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: {
-            responseMimeType: "application/json",
-            responseSchema: schema,
-            temperature: 0.2,
-          },
-        }),
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": Deno.env.get("GEMINI_API_KEY")!,
       },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: {
+          responseMimeType: "application/json",
+          responseSchema: schema,
+          temperature: 0.2,
+        },
+      }),
+    },
+  );
+  if (!res.ok) throw new Error(`Gemini ${res.status}: ${await res.text()}`);
+
+  const data = await res.json();
+  if (!data.candidates?.[0]?.content?.parts) {
+    throw new Error("Gemini returned no candidates: " + JSON.stringify(data).slice(0, 500));
+  }
+  const text = data.candidates[0].content.parts.map((p: any) => p.text ?? "").join("");
+  const x = JSON.parse(text);
+  x.energy = Math.min(5, Math.max(1, x.energy || 3));
+
+  const { error: upErr } = await sb
+    .from("extractions")
+    .upsert({ entry_id: entry.id, ...x, model: MODEL }, { onConflict: "entry_id" });
+  if (upErr) throw upErr;
+
+  return x;
+}
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+  try {
+    const body = await req.json();
+    const sb = createClient(
+      Deno.env.get("SUPABASE_URL")!,
+      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
     );
-    if (!res.ok) throw new Error(`Gemini ${res.status}: ${await res.text()}`);
 
-    const data = await res.json();
-    if (!data.candidates?.[0]?.content?.parts) {
-      throw new Error("Gemini returned no candidates: " + JSON.stringify(data).slice(0, 500));
+    if (body.backfill) {
+      const { data: entries } = await sb
+        .from("journal_entries")
+        .select("id, entry_date, transcript")
+        .not("transcript", "is", null)
+        .order("created_at", { ascending: true });
+      const { data: done } = await sb.from("extractions").select("entry_id");
+      const doneIds = new Set((done || []).map((r: any) => r.entry_id));
+      const todo = (entries || []).filter((e: any) => !doneIds.has(e.id));
+      const batch = todo.slice(0, 15);
+      let ok = 0, failed = 0;
+      for (const entry of batch) {
+        try { await extractOne(sb, entry); ok++; }
+        catch (e) {
+          await new Promise(r => setTimeout(r, 3000));
+          try { await extractOne(sb, entry); ok++; }
+          catch (e2) { console.error("backfill failed", entry.id, e2); failed++; }
+        }
+        await new Promise(r => setTimeout(r, 1000));
+      }
+      return Response.json(
+        { processed: ok, failed, remaining: todo.length - batch.length },
+        { headers: corsHeaders },
+      );
     }
-    const text = data.candidates[0].content.parts.map((p: any) => p.text ?? "").join("");
-    const x = JSON.parse(text);
-    x.energy = Math.min(5, Math.max(1, x.energy || 3));
 
-    const { error: upErr } = await sb
-      .from("extractions")
-      .upsert({ entry_id, ...x, model: MODEL }, { onConflict: "entry_id" });
-    if (upErr) throw upErr;
-
+    const { data: entry, error } = await sb
+      .from("journal_entries")
+      .select("id, entry_date, transcript")
+      .eq("id", body.entry_id)
+      .single();
+    if (error) throw error;
+    if (!entry.transcript) return Response.json({ skipped: "no transcript" }, { headers: corsHeaders });
+    const x = await extractOne(sb, entry);
     return Response.json({ ok: true, extraction: x }, { headers: corsHeaders });
   } catch (e) {
     console.error("extract-entry failed:", e);
