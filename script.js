@@ -72,6 +72,7 @@
         localStorage.setItem('debrief-supabase-config', JSON.stringify({url, key}));
       }catch(e){}
       fetchEntries();
+      loadLoops();
       loadHeatmap();
       loadGraph();
       setTimeout(closeModalFn, 700);
@@ -323,6 +324,7 @@
           if (error) console.error('extraction failed', error);
           else console.log('extraction done', data);
           fetchEntries();
+          loadLoops();
           loadHeatmap();
           loadGraph();
         });
@@ -707,8 +709,50 @@
     }
   }
 
+  // ---------- Open loops ----------
+  async function loadLoops() {
+    if (!sb) return;
+    const list = document.getElementById('loopsList');
+    const countEl = document.getElementById('loopsCount');
+    if (!list) return;
+
+    const { data, error } = await sb
+      .from('open_loops')
+      .select('id, text, created_at, journal_entries(entry_date)')
+      .eq('status', 'open')
+      .order('created_at', { ascending: true });
+    if (error) { console.error('loops failed', error); return; }
+
+    countEl.textContent = data.length ? `(${data.length})` : '';
+    list.innerHTML = data.length ? '' : '<p class="loop-empty">All clear. 🎉</p>';
+
+    for (const loop of data) {
+      const age = Math.floor((Date.now() - new Date(loop.created_at)) / 86400000);
+      const row = document.createElement('div');
+      row.className = 'loop-row';
+      row.innerHTML = `
+        <span class="loop-text">↻ ${escapeHtml(loop.text)}
+          <small>[${loop.journal_entries?.entry_date ?? ''}${age > 0 ? ` · ${age}d old` : ''}]</small>
+        </span>
+        <span class="loop-actions">
+          <button type="button" data-act="done">Done</button>
+          <button type="button" data-act="dismissed">Dismiss</button>
+        </span>`;
+      row.querySelectorAll('button').forEach(btn =>
+        btn.addEventListener('click', async () => {
+          btn.disabled = true;
+          await sb.from('open_loops')
+            .update({ status: btn.dataset.act, resolved_at: new Date().toISOString() })
+            .eq('id', loop.id);
+          loadLoops();
+        }));
+      list.appendChild(row);
+    }
+  }
+
   setIdleUI();
   loadConfig();
+  loadLoops();
   loadHeatmap();
   loadGraph();
 })();

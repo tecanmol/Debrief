@@ -241,6 +241,14 @@ ${entry.transcript || ""}`;
     .upsert({ entry_id: entry.id, ...x, model: usedModel }, { onConflict: "entry_id" });
   if (upErr) throw upErr;
 
+  if (x.open_loops?.length) {
+    const { error: loopErr } = await sb.from("open_loops").upsert(
+      x.open_loops.map((t: string) => ({ entry_id: entry.id, text: t })),
+      { onConflict: "entry_id,text", ignoreDuplicates: true },
+    );
+    if (loopErr) console.error("open_loops upsert failed", entry.id, loopErr);
+  }
+
   try {
     const captionText = imageResults
       .map((r: any) => `Photo: ${r.caption}${r.ocr_text ? ` ${r.ocr_text}` : ""}`)

@@ -30,6 +30,8 @@ jobs:
       - name: Run notifier
         env:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
           if [ "${{ github.event.inputs.test }}" = "true" ]; then
             python countdown.py --test
