@@ -72,6 +72,7 @@
         localStorage.setItem('debrief-supabase-config', JSON.stringify({url, key}));
       }catch(e){}
       fetchEntries();
+      loadHeatmap();
       loadGraph();
       setTimeout(closeModalFn, 700);
     }
@@ -322,6 +323,7 @@
           if (error) console.error('extraction failed', error);
           else console.log('extraction done', data);
           fetchEntries();
+          loadHeatmap();
           loadGraph();
         });
       transcriptEl.value = '';
@@ -659,7 +661,54 @@
     });
   }
 
+  // ---------- Timeline heatmap ----------
+  const ENERGY_COLORS = ['rgba(243,239,230,0.08)', '#f4a261', '#e9c46a', '#a7c957', '#6a994e', '#386641'];
+
+  async function loadHeatmap() {
+    if (!sb) return;
+    const heatmap = document.getElementById('heatmap');
+    const detail = document.getElementById('heatmapDetail');
+    if (!heatmap) return;
+
+    const { data, error } = await sb
+      .from('extractions')
+      .select('entry_id, energy, mood, summary, journal_entries(entry_date)');
+    if (error) { console.error('heatmap failed', error); return; }
+
+    const byDate = new Map();
+    for (const row of data || []) {
+      const d = row.journal_entries?.entry_date;
+      if (d) byDate.set(d, row);
+    }
+
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const todayIso = today.toLocaleDateString('en-CA');
+    const start = new Date(today);
+    start.setDate(start.getDate() - start.getDay() - 25 * 7); // Sunday, 26 weeks back
+
+    heatmap.innerHTML = '';
+
+    for (let d = new Date(start); d <= today; d.setDate(d.getDate() + 1)) {
+      const iso = d.toLocaleDateString('en-CA'); // YYYY-MM-DD local
+      const row = byDate.get(iso);
+      const cell = document.createElement('div');
+      cell.className = 'hm-cell' + (row ? ' has-entry' : '') + (iso === todayIso ? ' today' : '');
+      if (row) {
+        cell.style.background = ENERGY_COLORS[row.energy ?? 3];
+        cell.title = `${iso} · energy ${row.energy ?? '?'}/5 · ${row.mood ?? ''}`;
+        cell.addEventListener('click', () => {
+          detail.innerHTML = `<strong>[${iso}]</strong>${escapeHtml(row.summary || '')}`;
+          scrollToEntry(row.entry_id);
+        });
+      } else {
+        cell.title = iso + ' · no entry';
+      }
+      heatmap.appendChild(cell);
+    }
+  }
+
   setIdleUI();
   loadConfig();
+  loadHeatmap();
   loadGraph();
 })();
