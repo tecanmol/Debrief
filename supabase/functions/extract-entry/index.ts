@@ -1,14 +1,62 @@
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
-const MODEL = "gemini-3.5-flash-lite";
+const MODELS = ["gemini-3.5-flash-lite", "gemini-2.5-flash"];
 const EMBED_MODEL = "gemini-embedding-2";
 const EMBED_DIM = 768;
+
+async function fetchWithRetry(url: string, init: RequestInit, tries = 4) {
+  let lastErr: Error | null = null;
+  for (let i = 0; i < tries; i++) {
+    const res = await fetch(url, init);
+    if (res.ok) return res;
+    const text = await res.text();
+    lastErr = new Error(`Gemini ${res.status}: ${text}`);
+    if (![429, 500, 503].includes(res.status)) throw lastErr;
+    const wait = 1000 * 2 ** i + Math.random() * 500;
+    console.log(`retry ${i + 1} after ${Math.round(wait)}ms (status ${res.status})`);
+    await new Promise((r) => setTimeout(r, wait));
+  }
+  throw lastErr;
+}
+
+async function gemini(body: any) {
+  let lastErr: Error | null = null;
+  for (const model of MODELS) {
+    try {
+      const res = await fetchWithRetry(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-goog-api-key": Deno.env.get("GEMINI_API_KEY")!,
+          },
+          body: JSON.stringify(body),
+        },
+        2, // two tries per model, then fall through
+      );
+      const data = await res.json();
+      if (!data.candidates?.[0]?.content?.parts) {
+        throw new Error("Gemini returned no candidates: " + JSON.stringify(data).slice(0, 500));
+      }
+      console.log("served by", model);
+      return {
+        model,
+        text: data.candidates[0].content.parts.map((p: any) => p.text ?? "").join(""),
+      };
+    } catch (e) {
+      console.error(model, "failed, trying next:", e);
+      lastErr = e as Error;
+    }
+  }
+  throw lastErr;
+}
 
 async function embedText(text: string, kind: "document" | "query") {
   const prefix = kind === "document"
     ? "title: none | text: "
     : "task: search result | query: ";
-  const res = await fetch(
+  const res = await fetchWithRetry(
     `https://generativelanguage.googleapis.com/v1beta/models/${EMBED_MODEL}:embedContent`,
     {
       method: "POST",
@@ -22,7 +70,6 @@ async function embedText(text: string, kind: "document" | "query") {
       }),
     },
   );
-  if (!res.ok) throw new Error(`Embed ${res.status}: ${await res.text()}`);
   const data = await res.json();
   return data.embedding.values as number[];
 }
@@ -154,31 +201,14 @@ Rules:
 Entry:
 ${entry.transcript || ""}`;
 
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-goog-api-key": Deno.env.get("GEMINI_API_KEY")!,
-      },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }, ...imageParts, ...audioParts] }],
-        generationConfig: {
-          responseMimeType: "application/json",
-          responseSchema: schema,
-          temperature: 0.2,
-        },
-      }),
+  const { text, model: usedModel } = await gemini({
+    contents: [{ parts: [{ text: prompt }, ...imageParts, ...audioParts] }],
+    generationConfig: {
+      responseMimeType: "application/json",
+      responseSchema: schema,
+      temperature: 0.2,
     },
-  );
-  if (!res.ok) throw new Error(`Gemini ${res.status}: ${await res.text()}`);
-
-  const data = await res.json();
-  if (!data.candidates?.[0]?.content?.parts) {
-    throw new Error("Gemini returned no candidates: " + JSON.stringify(data).slice(0, 500));
-  }
-  const text = data.candidates[0].content.parts.map((p: any) => p.text ?? "").join("");
+  });
   const x = JSON.parse(text);
   x.energy = Math.min(5, Math.max(1, x.energy || 3));
 
@@ -207,7 +237,7 @@ ${entry.transcript || ""}`;
 
   const { error: upErr } = await sb
     .from("extractions")
-    .upsert({ entry_id: entry.id, ...x, model: MODEL }, { onConflict: "entry_id" });
+    .upsert({ entry_id: entry.id, ...x, model: usedModel }, { onConflict: "entry_id" });
   if (upErr) throw upErr;
 
   try {
@@ -352,6 +382,7 @@ Deno.serve(async (req) => {
     return Response.json({ ok: true, extraction: x }, { headers: corsHeaders });
   } catch (e) {
     console.error("extract-entry failed:", e);
-    return Response.json({ error: String(e) }, { status: 500, headers: corsHeaders });
+    const msg = e instanceof Error ? e.message : JSON.stringify(e);
+    return Response.json({ error: msg }, { status: 500, headers: corsHeaders });
   }
 });

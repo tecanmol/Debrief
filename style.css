@@ -471,4 +471,10 @@ audio{
   border: 1px solid currentColor; border-radius: 999px; font-size: 0.75em; opacity: 0.7; }
 .loops { font-size: 0.85em; margin-top: 6px; opacity: 0.85; }
 
+.ask-row { display: flex; gap: 8px; }
+.ask-row input { flex: 1; }
+#askAnswer { margin-top: 12px; line-height: 1.55; }
+#askSources { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 6px; }
+.source-chip { cursor: pointer; }
+
 .entry-img { max-width: 160px; border-radius: 10px; margin: 6px 6px 0 0; }

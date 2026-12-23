@@ -401,7 +401,7 @@
         ? `<div class="loops">↻ ${x.open_loops.map(escapeHtml).join(' · ')}</div>` : '';
       const meta = x ? `<div class="entry-meta">${escapeHtml(x.summary || '')}</div>
         <div class="chips">${chips}</div>${loops}` : '';
-      return `<div class="entry" data-entry-date="${row.entry_date}">
+      return `<div class="entry" id="entry-${row.id}" data-entry-date="${row.entry_date}">
         <div class="entry-date">${dateStr}</div>
         ${text}
         ${audio}
@@ -492,6 +492,55 @@
     else if(e.key === 'ArrowLeft') stepLightbox(-1);
     else if(e.key === 'ArrowRight') stepLightbox(1);
   });
+
+  // ---------- Ask Debrief ----------
+  const askInput = document.getElementById('askInput');
+  const askBtn = document.getElementById('askBtn');
+  const askAnswer = document.getElementById('askAnswer');
+  const askSources = document.getElementById('askSources');
+
+  function renderAnswer(text) {
+    // escape first, then apply the little markdown Gemini emits
+    return escapeHtml(text)
+      .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+      .replace(/^\* /gm, '• ')
+      .replace(/\n/g, '<br>');
+  }
+
+  async function askDebrief() {
+    if (!sb) { openModal(); return; }
+    const question = askInput.value.trim();
+    if (!question) return;
+    askBtn.disabled = true;
+    askBtn.textContent = 'Thinking…';
+    askAnswer.innerHTML = '';
+    askSources.innerHTML = '';
+    try {
+      const { data, error } = await sb.functions.invoke('ask-debrief', {
+        body: { question },
+      });
+      if (error) throw error;
+      askAnswer.innerHTML = renderAnswer(data.answer);
+      askSources.innerHTML = (data.sources || []).map(s =>
+        `<button class="chip source-chip" data-entry="${s.entry_id}" title="${escapeHtml(s.summary || '')}">${s.entry_date}</button>`
+      ).join('');
+      askSources.querySelectorAll('.source-chip').forEach(chip => {
+        chip.addEventListener('click', () => {
+          document.getElementById('entry-' + chip.dataset.entry)
+            ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        });
+      });
+    } catch (e) {
+      console.error('ask failed', e);
+      askAnswer.textContent = 'Something went wrong — check the console.';
+    } finally {
+      askBtn.disabled = false;
+      askBtn.textContent = 'Ask';
+    }
+  }
+
+  askBtn.addEventListener('click', askDebrief);
+  askInput.addEventListener('keydown', e => { if (e.key === 'Enter') askDebrief(); });
 
   setIdleUI();
   loadConfig();
