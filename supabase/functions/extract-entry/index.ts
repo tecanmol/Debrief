@@ -182,12 +182,13 @@ async function extractOne(sb: any, entry: any) {
   const prompt = `Extract structured data from this personal journal entry dated ${entry.entry_date}.
 Rules:
 - Only include facts actually stated. Never invent people, places or tasks.
-- people: names of people mentioned. places: locations mentioned.
+- people: named people mentioned, excluding Anmol himself. places: locations mentioned.
 - projects: named projects/workstreams. topics: 2-5 short topic tags.
 - mood: one or two words. energy: 1 (drained) to 5 (buzzing), infer from tone.
 - decisions: choices the writer made. tasks: explicit things to do later.
 - open_loops: unresolved questions, worries, or things awaiting someone/something.
-- summary: 1-2 sentences, third person.
+- summary: 1-2 sentences, third person. The journal belongs to Anmol;
+  always refer to him as "Anmol", never "the writer" or "the author".
 - The entry may mix English and Hindi (Hinglish). Extract in English.
 - ${imageParts.length} image(s) are attached in order. For each, fill images[] in the same order:
   caption = what the image shows, ocr_text = any visible text verbatim ("" if none),
