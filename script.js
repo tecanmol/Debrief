@@ -303,8 +303,7 @@
         .from('voice-notes')
         .upload(filename, audioBlob, { contentType:'audio/webm' });
       if(!upErr){
-        const { data: pub } = sb.storage.from('voice-notes').getPublicUrl(filename);
-        audio_url = pub.publicUrl;
+        audio_url = filename;
       }
     }
 
@@ -390,12 +389,29 @@
     const extractionByEntry = {};
     (extractionRows || []).forEach(r => { extractionByEntry[r.entry_id] = r; });
 
+    const parseAudioPath = (u) => u.includes('/voice-notes/')
+      ? decodeURIComponent(u.split('/voice-notes/')[1])
+      : u;
+    const audioPaths = data
+      .map(e => e.audio_url)
+      .filter(Boolean)
+      .map(parseAudioPath);
+    const signedAudioByPath = new Map();
+    if (audioPaths.length) {
+      const { data: signedAudio } = await sb.storage
+        .from('voice-notes').createSignedUrls(audioPaths, 3600);
+      (signedAudio || []).forEach(s => {
+        if (s.signedUrl) signedAudioByPath.set(s.path, s.signedUrl);
+      });
+    }
+
     logEl.innerHTML = data.map(row=>{
       const d = new Date(row.entry_date + 'T00:00:00');
       const dateStr = d.toLocaleDateString(undefined,{weekday:'short', month:'short', day:'numeric', year:'numeric'});
       const displayText = row.audio_transcript || row.transcript;
       const text = displayText ? `<div class="entry-text">${escapeHtml(displayText)}</div>` : '';
-      const audio = row.audio_url ? `<audio controls src="${row.audio_url}"></audio>` : '';
+      const audioSrc = row.audio_url ? signedAudioByPath.get(parseAudioPath(row.audio_url)) : null;
+      const audio = audioSrc ? `<audio controls src="${audioSrc}"></audio>` : '';
       const imgsList = (imagesByEntry[row.id] || [])
         .map(url => `<img class="entry-img" src="${url}" loading="lazy" alt="Entry photo">`)
         .join('');

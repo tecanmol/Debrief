@@ -154,11 +154,13 @@ async function extractOne(sb: any, entry: any) {
 
   const audioParts: any[] = [];
   if (entry.audio_url) {
-    const path = entry.audio_url.split("/voice-notes/")[1];
+    const path = entry.audio_url.includes("/voice-notes/")
+      ? decodeURIComponent(entry.audio_url.split("/voice-notes/")[1])
+      : entry.audio_url;
     if (path) {
       const { data: blob, error: dlErr } = await sb.storage
         .from("voice-notes")
-        .download(decodeURIComponent(path));
+        .download(path);
       if (dlErr || !blob) {
         console.error("audio download failed", path, dlErr);
       } else if (blob.size > 15 * 1024 * 1024) {

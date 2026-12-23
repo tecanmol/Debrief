@@ -5,7 +5,7 @@ from datetime import date
 
 import requests 
 
-topic = os.environ.get("NTFY_TOPIC", "countInt-alertsApril")
+topic = os.environ["NTFY_TOPIC"]
 
 
 def send_ntfy(topic, message, title="What did you do today??"):
