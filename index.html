@@ -58,6 +58,19 @@
     <div id="askSources"></div>
   </section>
 
+  <section id="mapSection">
+    <h2>Map of my days</h2>
+    <p class="map-legend">
+      <span><i style="color:#e07a5f">●</i> people</span>
+      <span><i style="color:#81b29a">●</i> places</span>
+      <span><i style="color:#f2cc8f">●</i> projects</span>
+      <span><i style="color:#6d8ea0">●</i> topics</span>
+      <span class="map-hint">— click a node</span>
+    </p>
+    <div id="graph"></div>
+    <div id="graphDetail"></div>
+  </section>
+
   <section>
     <div class="log-head">
       <h2>The log</h2>
@@ -97,6 +110,7 @@
   <div class="lightbox-counter" id="lightboxCounter"></div>
 </div>
 
+<script src="https://unpkg.com/vis-network/standalone/umd/vis-network.min.js"></script>
 <script src="script.js"></script>
 </body>
 </html>

@@ -72,6 +72,7 @@
         localStorage.setItem('debrief-supabase-config', JSON.stringify({url, key}));
       }catch(e){}
       fetchEntries();
+      loadGraph();
       setTimeout(closeModalFn, 700);
     }
   });
@@ -321,6 +322,7 @@
           if (error) console.error('extraction failed', error);
           else console.log('extraction done', data);
           fetchEntries();
+          loadGraph();
         });
       transcriptEl.value = '';
       audioBlob = null;
@@ -526,8 +528,13 @@
       ).join('');
       askSources.querySelectorAll('.source-chip').forEach(chip => {
         chip.addEventListener('click', () => {
-          document.getElementById('entry-' + chip.dataset.entry)
-            ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          const target = document.getElementById('entry-' + chip.dataset.entry);
+          if (!target) return;
+          target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          target.classList.remove('entry-highlight');
+          void target.offsetWidth;
+          target.classList.add('entry-highlight');
+          setTimeout(() => target.classList.remove('entry-highlight'), 1600);
         });
       });
     } catch (e) {
@@ -542,6 +549,117 @@
   askBtn.addEventListener('click', askDebrief);
   askInput.addEventListener('keydown', e => { if (e.key === 'Enter') askDebrief(); });
 
+  // ---------- Map of my days ----------
+  const TYPE_COLORS = {
+    people: '#e07a5f', places: '#81b29a',
+    projects: '#f2cc8f', topics: '#6d8ea0',
+  };
+  let graphNetwork = null;
+
+  function scrollToEntry(entryId) {
+    const target = document.getElementById('entry-' + entryId);
+    if (!target) return;
+    target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    target.classList.remove('entry-highlight');
+    void target.offsetWidth;
+    target.classList.add('entry-highlight');
+    setTimeout(() => target.classList.remove('entry-highlight'), 1600);
+  }
+
+  async function loadGraph() {
+    if (!sb || typeof vis === 'undefined') return;
+    const container = document.getElementById('graph');
+    if (!container) return;
+
+    const { data, error } = await sb
+      .from('extractions')
+      .select('entry_id, summary, people, places, projects, topics, journal_entries(entry_date)');
+    if (error) { console.error('graph load failed', error); return; }
+
+    const nodes = new Map();   // key -> {id, label, type, count, entries:[]}
+    const edgeCounts = new Map();
+
+    for (const row of data || []) {
+      const seen = [];
+      for (const type of Object.keys(TYPE_COLORS)) {
+        for (const raw of row[type] || []) {
+          const label = raw.trim();
+          if (!label) continue;
+          const key = type + ':' + label.toLowerCase();
+          if (!nodes.has(key)) nodes.set(key, { id: key, label, type, count: 0, entries: [] });
+          const n = nodes.get(key);
+          if (!seen.includes(key)) {
+            n.count++;
+            n.entries.push({ id: row.entry_id, date: row.journal_entries?.entry_date, summary: row.summary });
+            seen.push(key);
+          }
+        }
+      }
+      // co-occurrence edges: every pair in the same entry
+      for (let i = 0; i < seen.length; i++)
+        for (let j = i + 1; j < seen.length; j++) {
+          const k = [seen[i], seen[j]].sort().join('|');
+          edgeCounts.set(k, (edgeCounts.get(k) || 0) + 1);
+        }
+    }
+
+    // keep the 80 most-mentioned entities — full set is a hairball
+    const kept = [...nodes.values()].sort((a, b) => b.count - a.count).slice(0, 80);
+    const keptIds = new Set(kept.map(n => n.id));
+
+    const visNodes = new vis.DataSet(kept.map(n => ({
+      id: n.id,
+      label: n.label,
+      value: n.count,
+      color: TYPE_COLORS[n.type],
+      title: `${n.type} · mentioned ${n.count}×`,
+    })));
+    const visEdges = new vis.DataSet(
+      [...edgeCounts.entries()]
+        .filter(([k]) => { const [a, b] = k.split('|'); return keptIds.has(a) && keptIds.has(b); })
+        .map(([k, w]) => { const [a, b] = k.split('|'); return { from: a, to: b, value: w }; })
+    );
+
+    if (graphNetwork) graphNetwork.destroy();
+    graphNetwork = new vis.Network(
+      container,
+      { nodes: visNodes, edges: visEdges },
+      {
+        nodes: {
+          shape: 'dot',
+          scaling: { min: 6, max: 28 },
+          font: { size: 13, color: '#f3efe6', face: 'Inter, sans-serif' },
+          borderWidth: 1.5,
+        },
+        edges: {
+          color: { color: '#f3efe6', opacity: 0.22 },
+          scaling: { min: 1, max: 5 },
+          smooth: { type: 'continuous' },
+        },
+        interaction: { hover: true, tooltipDelay: 120 },
+        physics: { solver: 'forceAtlas2Based', stabilization: { iterations: 150 } },
+      }
+    );
+
+    const byId = new Map(kept.map(n => [n.id, n]));
+    graphNetwork.on('click', params => {
+      const detail = document.getElementById('graphDetail');
+      if (!params.nodes.length) { detail.innerHTML = ''; return; }
+      const n = byId.get(params.nodes[0]);
+      detail.innerHTML =
+        `<div><strong>${escapeHtml(n.label)}</strong><span class="graph-meta">${n.type} · ${n.count}×</span></div>` +
+        n.entries.map(e =>
+          `<div class="graph-entry"><a href="#" data-entry="${e.id}">[${e.date}]</a>${escapeHtml(e.summary || '')}</div>`
+        ).join('');
+      detail.querySelectorAll('a[data-entry]').forEach(a =>
+        a.addEventListener('click', ev => {
+          ev.preventDefault();
+          scrollToEntry(a.dataset.entry);
+        }));
+    });
+  }
+
   setIdleUI();
   loadConfig();
+  loadGraph();
 })();
