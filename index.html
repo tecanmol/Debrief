@@ -34,6 +34,10 @@
       <span class="material-symbols-outlined" aria-hidden="true">book_2</span>
       <span>Log</span>
     </button>
+    <button class="tab" type="button" role="tab" aria-selected="false" data-view="month">
+      <span class="material-symbols-outlined" aria-hidden="true">calendar_month</span>
+      <span>Month</span>
+    </button>
   </nav>
   <div class="header-right">
     <button class="gear" id="settingsBtn" title="Supabase settings" aria-label="Settings">⚙</button>
@@ -92,6 +96,13 @@
       </div>
 
       <aside class="today-rail">
+        <section class="rail-card" id="monthMomentsCard" hidden>
+          <p class="eyebrow">Month in review</p>
+          <h3 id="monthMomentsTitle" class="moments-heading">Memorable moments</h3>
+          <div id="monthMomentsList"></div>
+          <p class="moments-footer">Tap a day to revisit it.</p>
+        </section>
+
         <section id="loopsSection">
           <div class="section-head">
             <h2>Open loops <span id="loopsCount"></span></h2>
@@ -144,15 +155,18 @@
     <h1>Map of my days</h1>
 
     <div class="map-bar">
-      <div class="legend">
-        <span><i style="background:#e07a5f"></i>People</span>
-        <span><i style="background:#81b29a"></i>Places</span>
-        <span><i style="background:#f2cc8f"></i>Projects</span>
-        <span><i style="background:#6d8ea0"></i>Topics</span>
+      <div class="legend" id="mapLegend" role="group" aria-label="Filter graph node types">
+        <button type="button" class="legend-btn" data-type="people"><i style="background:#e07a5f"></i>People</button>
+        <button type="button" class="legend-btn" data-type="places"><i style="background:#81b29a"></i>Places</button>
+        <button type="button" class="legend-btn" data-type="projects"><i style="background:#f2cc8f"></i>Projects</button>
+        <button type="button" class="legend-btn" data-type="topics"><i style="background:#6d8ea0"></i>Topics</button>
       </div>
-      <div class="graph-toggle" role="group" aria-label="Graph view mode">
-        <button id="modeReadable" type="button" class="active">Readable</button>
-        <button id="modeCosmos" type="button">Cosmos</button>
+      <div class="map-controls">
+        <input id="graphSearch" type="search" placeholder="Find node…" autocomplete="off" aria-label="Search graph node">
+        <div class="graph-toggle" role="group" aria-label="Graph view mode">
+          <button id="modeReadable" type="button" class="active">Readable</button>
+          <button id="modeCosmos" type="button">Cosmos</button>
+        </div>
       </div>
     </div>
 
@@ -200,6 +214,36 @@
         <p class="empty">Connect your database to see past entries.</p>
       </div>
     </section>
+  </div>
+  <!-- MONTH -->
+  <div class="view" data-view-panel="month" id="view-month">
+    <p class="eyebrow">Habit tracker</p>
+    <div class="month-title-row">
+      <button id="monthPrev" type="button" class="btn ghost-btn" aria-label="Previous month">‹</button>
+      <h2 id="monthTitle">Month</h2>
+      <button id="monthNext" type="button" class="btn ghost-btn" aria-label="Next month">›</button>
+      <button id="monthToday" type="button" class="btn ghost-btn">Today</button>
+    </div>
+    <div id="reviewStrip" class="review-card">
+      <span class="material-symbols-outlined" aria-hidden="true">wb_sunny</span>
+      <span id="reviewText"></span>
+      <button id="reviewBtn" type="button" class="btn ghost-btn">Review yesterday</button>
+    </div>
+    <div id="habitManager">
+      <div class="habit-add-row">
+        <input id="newHabitName" type="text" placeholder="New habit name" autocomplete="off">
+        <select id="newHabitKind" aria-label="Habit type">
+          <option value="positive">Positive — do it</option>
+          <option value="negative">Negative — avoid it</option>
+        </select>
+        <button id="addHabitBtn" class="btn primary" type="button">Add</button>
+      </div>
+      <div id="habitChips"></div>
+    </div>
+    <div id="matrixCard">
+      <div id="monthGrid"></div>
+      <p class="mg-legend">✓ done · ✕ slip · blank = clean / not yet</p>
+    </div>
   </div>
 </div>
 

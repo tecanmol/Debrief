@@ -85,8 +85,10 @@
       updateConnectBanner();
       loadLoops();
       loadTodayRail();
+      loadMonthMoments();
       loadHeatmap();
       markGraphDirty();
+      if (currentView === 'month') loadMonth(); else monthLoaded = false;
       setTimeout(closeModalFn, 700);
     }
   });
@@ -113,6 +115,10 @@
   const imageInput = document.getElementById('imageInput');
   const imagePreview = document.getElementById('imagePreview');
 
+  function updateSaveState(){
+    saveBtn.disabled = !(transcriptEl.value.trim() || audioBlob || pendingImages.length);
+  }
+
   function renderImagePreviews(){
     imagePreview.innerHTML = '';
     pendingImages.forEach((file, index)=>{
@@ -134,6 +140,7 @@
       thumb.appendChild(removeBtn);
       imagePreview.appendChild(thumb);
     });
+    updateSaveState();
   }
 
   imageInput.addEventListener('change', () => {
@@ -226,7 +233,7 @@
     mediaRecorder.ondataavailable = (e)=> audioChunks.push(e.data);
     mediaRecorder.onstop = ()=>{
       audioBlob = new Blob(audioChunks, {type:'audio/webm'});
-      saveBtn.disabled = transcriptEl.value.trim().length===0 && !audioBlob;
+      updateSaveState();
     };
     mediaRecorder.start();
 
@@ -280,7 +287,7 @@
     if(rafId) cancelAnimationFrame(rafId);
     if(audioCtx) audioCtx.close();
     setIdleUI();
-    saveBtn.disabled = transcriptEl.value.trim().length===0;
+    updateSaveState();
   }
 
   recBtn.addEventListener('click', ()=>{
@@ -288,62 +295,198 @@
     else startRecording();
   });
 
-  transcriptEl.addEventListener('input', ()=>{
-    saveBtn.disabled = transcriptEl.value.trim().length===0;
-  });
+  transcriptEl.addEventListener('input', updateSaveState);
 
   discardBtn.addEventListener('click', ()=>{
     if(recBtn.classList.contains('active')) stopRecording();
     transcriptEl.value = '';
     audioBlob = null;
-    saveBtn.disabled = true;
+    pendingImages = [];
+    renderImagePreviews();
+    updateSaveState();
   });
+
+  // ---------- Offline queue (IndexedDB) ----------
+  function showToast(msg) {
+    const t = document.createElement('div');
+    t.className = 'toast';
+    t.textContent = msg;
+    document.body.appendChild(t);
+    setTimeout(() => t.remove(), 3400);
+  }
+
+  function openPendingDB() {
+    return new Promise((resolve, reject) => {
+      const req = indexedDB.open('debrief-offline', 1);
+      req.onupgradeneeded = () => {
+        if (!req.result.objectStoreNames.contains('pending')) {
+          req.result.createObjectStore('pending', { keyPath: 'id', autoIncrement: true });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  async function queuePendingEntry(item) {
+    const db = await openPendingDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction('pending', 'readwrite');
+      tx.objectStore('pending').add(item);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+
+  async function replayPendingQueue() {
+    if (!sb || !navigator.onLine) return;
+    let db;
+    try { db = await openPendingDB(); } catch { return; }
+    const items = await new Promise((resolve, reject) => {
+      const tx = db.transaction('pending', 'readonly');
+      const req = tx.objectStore('pending').getAll();
+      req.onsuccess = () => resolve(req.result || []);
+      req.onerror = () => reject(req.error);
+    });
+    if (!items.length) return;
+
+    let synced = 0;
+    for (const item of items) {
+      try {
+        let audio_url = null;
+        if (item.audioBlob) {
+          const filename = `${new Date().toISOString().replace(/[:.]/g,'-')}.webm`;
+          const { error: upErr } = await sb.storage
+            .from('voice-notes')
+            .upload(filename, item.audioBlob, { contentType: 'audio/webm' });
+          if (upErr) throw upErr;
+          audio_url = filename;
+        }
+        const { data: entry, error } = await sb.from('journal_entries').insert({
+          entry_date: item.entry_date,
+          transcript: item.transcript || null,
+          audio_url
+        }).select('id').single();
+        if (error) throw error;
+        for (const p of item.photos || []) {
+          const res = await fetch(p.dataUrl);
+          const blob = await res.blob();
+          const path = `${entry.id}/${crypto.randomUUID()}.${p.ext || 'jpg'}`;
+          const { error: pErr } = await sb.storage
+            .from('entry-images')
+            .upload(path, blob, { contentType: p.type || 'image/jpeg' });
+          if (!pErr) {
+            await sb.from('entry_images').insert({ entry_id: entry.id, storage_path: path });
+          }
+        }
+        sb.functions.invoke('extract-entry', { body: { entry_id: entry.id } })
+          .then(() => { fetchEntries(); loadLoops(); loadHeatmap(); markGraphDirty(); })
+          .catch(console.warn);
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction('pending', 'readwrite');
+          tx.objectStore('pending').delete(item.id);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        });
+        synced++;
+      } catch (e) {
+        console.warn('offline replay failed for item', item.id, e);
+        break;
+      }
+    }
+    if (synced > 0) {
+      showToast(`Synced ${synced} queued entr${synced === 1 ? 'y' : 'ies'}`);
+      fetchEntries();
+      loadLoops();
+      loadTodayRail();
+      loadHeatmap();
+    }
+  }
+
+  function fileToDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(file);
+    });
+  }
+
+  window.addEventListener('online', replayPendingQueue);
 
   // ---------- Save to Supabase ----------
   saveBtn.addEventListener('click', async ()=>{
     if(!sb){ openModal(); return; }
     const transcript = transcriptEl.value.trim();
-    if(!transcript && !audioBlob) return;
+    if(!transcript && !audioBlob && !pendingImages.length) return;
 
+    const entryDate = new Date().toLocaleDateString('en-CA');
     saveBtn.disabled = true;
     saveBtn.textContent = 'Saving…';
 
-    let audio_url = null;
-    if(audioBlob){
-      const filename = `${new Date().toISOString().replace(/[:.]/g,'-')}.webm`;
-      const { data: upData, error: upErr } = await sb.storage
-        .from('voice-notes')
-        .upload(filename, audioBlob, { contentType:'audio/webm' });
-      if(!upErr){
-        audio_url = filename;
+    try {
+      if (!navigator.onLine) throw new TypeError('Offline');
+      let audio_url = null;
+      if(audioBlob){
+        const filename = `${new Date().toISOString().replace(/[:.]/g,'-')}.webm`;
+        const { error: upErr } = await sb.storage
+          .from('voice-notes')
+          .upload(filename, audioBlob, { contentType:'audio/webm' });
+        if(!upErr){
+          audio_url = filename;
+        }
       }
-    }
 
-    const { data: entry, error } = await sb.from('journal_entries').insert({
-      entry_date: new Date().toISOString().slice(0,10),
-      transcript: transcript || null,
-      audio_url
-    }).select('id').single();
+      const { data: entry, error } = await sb.from('journal_entries').insert({
+        entry_date: entryDate,
+        transcript: transcript || null,
+        audio_url
+      }).select('id').single();
 
-    saveBtn.textContent = 'Save entry';
-    if(error){
-      recStatus.textContent = 'Save failed: ' + error.message;
-    }else{
-      await uploadPendingImages(entry.id);
-      sb.functions.invoke('extract-entry', { body: { entry_id: entry.id } })
-        .then(({ data, error }) => {
-          if (error) console.error('extraction failed', error);
-          else console.log('extraction done', data);
-          fetchEntries();
-          loadLoops();
-          loadHeatmap();
-          markGraphDirty();
+      if(error){
+        recStatus.textContent = 'Save failed: ' + error.message;
+      }else{
+        await uploadPendingImages(entry.id);
+        sb.functions.invoke('extract-entry', { body: { entry_id: entry.id } })
+          .then(({ data, error }) => {
+            if (error) console.error('extraction failed', error);
+            else console.log('extraction done', data);
+            fetchEntries();
+            loadLoops();
+            loadTodayRail();
+            loadHeatmap();
+            markGraphDirty();
+          });
+        transcriptEl.value = '';
+        audioBlob = null;
+        fetchEntries();
+        loadTodayRail();
+      }
+    } catch (e) {
+      try {
+        const photos = await Promise.all(pendingImages.map(async f => ({
+          dataUrl: await fileToDataUrl(f),
+          type: f.type,
+          ext: f.name.split('.').pop().toLowerCase() || 'jpg',
+        })));
+        await queuePendingEntry({
+          transcript,
+          entry_date: entryDate,
+          audioBlob: audioBlob || null,
+          photos,
         });
-      transcriptEl.value = '';
-      audioBlob = null;
-      fetchEntries();
+        transcriptEl.value = '';
+        audioBlob = null;
+        pendingImages = [];
+        renderImagePreviews();
+        showToast('Queued — will sync when back online');
+      } catch (qErr) {
+        recStatus.textContent = 'Save failed: ' + (e.message || e);
+      }
+    } finally {
+      saveBtn.textContent = 'Save entry';
+      updateSaveState();
     }
-    saveBtn.disabled = true;
   });
 
   // ---------- Load & render log ----------
@@ -622,12 +765,13 @@
   });
 
   // ---------- View / tab navigation ----------
-  const VALID_VIEWS = ['today', 'ask', 'map', 'log'];
+  const VALID_VIEWS = ['today', 'ask', 'map', 'log', 'month'];
   const appWrap = document.getElementById('appWrap');
   const tabButtons = document.querySelectorAll('.tab[data-view]');
   const viewPanels = document.querySelectorAll('.view[data-view-panel]');
   let currentView = 'today';
   let graphDirty = true;
+  let monthLoaded = false;
 
   function markGraphDirty(){
     graphDirty = true;
@@ -647,7 +791,7 @@
     viewPanels.forEach(panel => {
       panel.classList.toggle('active', panel.dataset.viewPanel === name);
     });
-    if (appWrap) appWrap.classList.toggle('wide', name === 'map' || name === 'today');
+    if (appWrap) appWrap.classList.toggle('wide', name === 'map' || name === 'today' || name === 'month');
     if (updateHash && location.hash !== '#' + name) {
       history.replaceState(null, '', '#' + name);
     }
@@ -660,6 +804,10 @@
           graphNetwork.fit({ animation: false });
         }
       });
+    }
+    if (name === 'month' && !monthLoaded) {
+      monthLoaded = true;
+      loadMonth();
     }
   }
 
@@ -693,6 +841,8 @@
     return lines.join('<br>').replace(/(<\/h3>)<br>|<br>(<h3>)/g, '$1$2');
   }
 
+  let lastAsk = null; // { question, answer }
+
   async function askDebrief() {
     if (!sb) { openModal(); return; }
     const question = askInput.value.trim();
@@ -704,9 +854,10 @@
     if (askPrompts) askPrompts.hidden = true;
     try {
       const { data, error } = await sb.functions.invoke('ask-debrief', {
-        body: { question },
+        body: { question, previous: lastAsk },
       });
       if (error) throw error;
+      lastAsk = { question, answer: data.answer };
       askAnswer.innerHTML = renderAnswer(data.answer);
       askSources.innerHTML = (data.sources || []).map(s =>
         `<button type="button" class="chip source-chip" data-entry="${s.entry_id}" title="${escapeHtml(s.summary || '')}"><span class="material-symbols-outlined" aria-hidden="true">calendar_today</span>${s.entry_date}</button>`
@@ -744,6 +895,49 @@
   let nodeRank = new Map();   // id -> rank index
   let labelBucket = -1;
   let nodesDS = null;
+  let nodeLabelById = new Map();
+  const hiddenTypes = new Set();
+
+  function focusNode(id) {
+    if (!graphNetwork || !nodesDS) return;
+    const keep = new Set([id, ...graphNetwork.getConnectedNodes(id)]);
+    nodesDS.update([...nodeRank.keys()].map(nid => ({
+      id: nid,
+      opacity: keep.has(nid) ? 1 : 0.15,
+    })));
+  }
+
+  function clearFocus() {
+    if (!nodesDS) return;
+    nodesDS.update([...nodeRank.keys()].map(nid => ({ id: nid, opacity: 1 })));
+  }
+
+  document.querySelectorAll('#mapLegend .legend-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const type = btn.dataset.type;
+      if (hiddenTypes.has(type)) hiddenTypes.delete(type);
+      else hiddenTypes.add(type);
+      btn.classList.toggle('is-hidden', hiddenTypes.has(type));
+      buildGraph();
+    });
+  });
+
+  const graphSearchEl = document.getElementById('graphSearch');
+  if (graphSearchEl) {
+    graphSearchEl.addEventListener('keydown', e => {
+      if (e.key !== 'Enter') return;
+      const q = graphSearchEl.value.trim().toLowerCase();
+      if (!q || !graphNetwork) return;
+      let matchId = null;
+      for (const [id, label] of nodeLabelById.entries()) {
+        if (label.toLowerCase().includes(q)) { matchId = id; break; }
+      }
+      if (!matchId) return;
+      graphNetwork.focus(matchId, { scale: 1.2, animation: { duration: 600, easingFunction: 'easeInOutQuad' } });
+      graphNetwork.selectNodes([matchId]);
+      focusNode(matchId);
+    });
+  }
 
   function applyLabelBucket(scale) {
     if (!nodesDS) return;
@@ -802,12 +996,12 @@
         target = document.getElementById('entry-' + entryId);
       }
       if (!target) return;
-      target.classList.add('open');
+      target.classList.add('open', 'highlight');
       target.scrollIntoView({ behavior: 'smooth', block: 'center' });
       target.classList.remove('entry-highlight');
       void target.offsetWidth;
       target.classList.add('entry-highlight');
-      setTimeout(() => target.classList.remove('entry-highlight'), 1600);
+      setTimeout(() => target.classList.remove('entry-highlight', 'highlight'), 2400);
     });
   }
 
@@ -838,6 +1032,19 @@
     const entryById = new Map();
     const entryLinks = [];
 
+    const ALIASES = {
+      'krish': 'Krish Patil',
+      'anmol': null,
+      'anmol pandey': null,   // never a node
+    };
+    const TYPE_ORDER = ['people', 'places', 'topics', 'projects']; // topics before projects so LangChain lands as topic
+    function canonical(raw) {
+      const trimmed = raw.trim();
+      if (!trimmed) return null;
+      const key = trimmed.toLowerCase();
+      return key in ALIASES ? ALIASES[key] : trimmed;
+    }
+
     for (const row of graphRows) {
       const seen = [];
       const entryDate = row.journal_entries?.entry_date || '';
@@ -847,18 +1054,19 @@
         summary: row.summary || '',
       });
 
-      for (const type of Object.keys(TYPE_COLORS)) {
+      for (const type of TYPE_ORDER) {
+        if (hiddenTypes.has(type)) continue;
         for (const raw of row[type] || []) {
-          const label = raw.trim();
-          if (!label) continue;
-          const key = type + ':' + label.toLowerCase();
-          if (!nodes.has(key)) nodes.set(key, { id: key, label, type, count: 0, entries: [] });
+          const name = canonical(raw);
+          if (!name) continue;
+          const key = name.toLowerCase();
+          if (!nodes.has(key)) nodes.set(key, { id: key, label: name, type, count: 0, entries: [] });
           const n = nodes.get(key);
           if (!seen.includes(key)) {
             n.count++;
             n.entries.push({ id: row.entry_id, date: entryDate, summary: row.summary });
             seen.push(key);
-            entryLinks.push({ entityId: key, entryId: 'entry:' + row.entry_id, type });
+            entryLinks.push({ entityId: key, entryId: 'entry:' + row.entry_id, type: n.type });
           }
         }
       }
@@ -875,9 +1083,11 @@
     const keptIds = new Set(kept.map(n => n.id));
     const maxCount = Math.max(1, ...kept.map(n => n.count));
     nodeRank.clear();
+    nodeLabelById.clear();
 
     const nodeItems = kept.map((n, i) => {
       nodeRank.set(n.id, i);
+      nodeLabelById.set(n.id, n.label);
       const entityColor = TYPE_COLORS[n.type];
       if (isCosmos) {
         return {
@@ -1007,6 +1217,10 @@
     );
 
     graphNetwork.on('zoom', params => applyLabelBucket(params.scale));
+    graphNetwork.on('hoverNode', ({ node }) => {
+      if (nodeRank.has(node)) focusNode(node);
+    });
+    graphNetwork.on('blurNode', () => clearFocus());
     labelBucket = -1;
     applyLabelBucket(graphNetwork.getScale());
 
@@ -1018,7 +1232,7 @@
     const byId = new Map(kept.map(n => [n.id, n]));
     graphNetwork.on('click', params => {
       const detailEl = document.getElementById('graphDetail');
-      if (!params.nodes.length) { detailEl.innerHTML = ''; return; }
+      if (!params.nodes.length) { detailEl.innerHTML = ''; clearFocus(); return; }
       const clickedId = params.nodes[0];
       if (clickedId.startsWith('entry:')) {
         const info = entryById.get(clickedId);
@@ -1094,6 +1308,239 @@
     }
   }
 
+  // ---------- Today "Month in review" moments card ----------
+  async function loadMonthMoments() {
+    if (!sb) return;
+    const mCard = document.getElementById('monthMomentsCard');
+    const mTitle = document.getElementById('monthMomentsTitle');
+    const mList = document.getElementById('monthMomentsList');
+    if (mCard && mList) {
+      const now = new Date();
+      const y = now.getFullYear(), m = now.getMonth();
+      const lastDay = new Date(y, m + 1, 0).getDate();
+      const inLastWeek = now.getDate() > lastDay - 7;
+      mCard.hidden = !inLastWeek;
+      if (inLastWeek) {
+        const monthName = now.toLocaleDateString('en-IN', { month: 'long' });
+        if (mTitle) mTitle.textContent = `Memorable moments — ${monthName}`;
+        const first = `${y}-${String(m + 1).padStart(2, '0')}-01`;
+        const last = `${y}-${String(m + 1).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
+        const [metaRes, entRes, imgRes] = await Promise.all([
+          sb.from('day_meta').select('log_date, memorable_moment').gte('log_date', first).lte('log_date', last),
+          sb.from('journal_entries').select('id, entry_date, transcript, audio_transcript').gte('entry_date', first).lte('entry_date', last),
+          sb.from('entry_images').select('entry_id, caption, journal_entries!inner(entry_date)')
+            .gte('journal_entries.entry_date', first).lte('journal_entries.entry_date', last).not('caption', 'is', null),
+        ]);
+        const byDay = new Map();
+        const firstSentence = (t) => {
+          const clean = t.replace(/\s+/g, ' ').trim();
+          const s = clean.split(/(?<=[.!?])\s/)[0];
+          return s.length > 90 ? s.slice(0, 90) + '…' : s;
+        };
+        for (const img of imgRes.data || []) {
+          const d = img.journal_entries?.entry_date;
+          if (d && img.caption && !byDay.has(d)) {
+            byDay.set(d, { entryId: img.entry_id, text: `📷 ${img.caption}` });
+          }
+        }
+        for (const e of entRes.data || []) {
+          const raw = (e.audio_transcript || e.transcript || '').trim();
+          if (raw) byDay.set(e.entry_date, { entryId: e.id, text: firstSentence(raw) });
+        }
+        for (const dm of metaRes.data || []) {
+          if (dm.memorable_moment && dm.log_date) {
+            const existing = byDay.get(dm.log_date);
+            byDay.set(dm.log_date, { entryId: existing?.entryId || null, text: dm.memorable_moment });
+          }
+        }
+        const sortedDays = [...byDay.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+        mList.innerHTML = sortedDays.length
+          ? sortedDays.map(([d, info]) => {
+              const dd = d.slice(8, 10);
+              return `<button type="button" class="moment-row" ${info.entryId ? `data-entry="${info.entryId}"` : ''}>
+                <b>${dd}</b><span>${escapeHtml(info.text)}</span></button>`;
+            }).join('')
+          : '<p class="memory-empty">No moments logged this month yet.</p>';
+        mList.querySelectorAll('button[data-entry]').forEach(btn => {
+          btn.addEventListener('click', () => scrollToEntry(btn.dataset.entry));
+        });
+      }
+    }
+  }
+
+  // ---------- Month view (habit tracker) ----------
+  let monthState = { habits: [], logs: new Map() };
+  let monthCursor = new Date();
+  monthCursor.setDate(1);
+
+  document.getElementById('monthPrev')?.addEventListener('click', () => {
+    monthCursor.setMonth(monthCursor.getMonth() - 1);
+    loadMonth();
+  });
+  document.getElementById('monthNext')?.addEventListener('click', () => {
+    monthCursor.setMonth(monthCursor.getMonth() + 1);
+    loadMonth();
+  });
+  document.getElementById('monthToday')?.addEventListener('click', () => {
+    monthCursor = new Date();
+    monthCursor.setDate(1);
+    loadMonth();
+  });
+
+  async function loadMonth() {
+    if (!sb) { monthLoaded = false; return; }
+    const y = monthCursor.getFullYear();
+    const m = monthCursor.getMonth();
+    const first = `${y}-${String(m + 1).padStart(2, '0')}-01`;
+    const lastDay = new Date(y, m + 1, 0).getDate();
+    const last = `${y}-${String(m + 1).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
+
+    const [habitsRes, logsRes] = await Promise.all([
+      sb.from('habits').select('*').eq('active', true).order('sort'),
+      sb.from('habit_logs').select('*').gte('log_date', first).lte('log_date', last),
+    ]);
+
+    monthState.habits = habitsRes.data || [];
+    monthState.logs = new Map((logsRes.data || []).map(l => [`${l.habit_id}|${l.log_date}`, l.status]));
+
+    const monthLabel = monthCursor.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
+    const titleEl = document.getElementById('monthTitle');
+    if (titleEl) titleEl.textContent = monthLabel;
+
+    renderHabitChips();
+    renderMonthGrid(y, m, lastDay);
+    renderReview(y, m);
+  }
+
+  function renderHabitChips() {
+    const chipsEl = document.getElementById('habitChips');
+    if (!chipsEl) return;
+    chipsEl.innerHTML = monthState.habits.map(h =>
+      `<span class="habit-chip ${h.kind || 'positive'}">${escapeHtml(h.name)}
+         <button type="button" data-remove="${h.id}" title="Remove">×</button></span>`).join('');
+    chipsEl.querySelectorAll('[data-remove]').forEach(b =>
+      b.addEventListener('click', () => removeHabit(b.dataset.remove)));
+  }
+
+  function renderMonthGrid(y, m, lastDay) {
+    const grid = document.getElementById('monthGrid');
+    if (!grid) return;
+    const todayStr = new Date().toLocaleDateString('en-CA');
+
+    const head = `<div class="mg-head mg-date">Date</div>` +
+      monthState.habits.map(h =>
+        `<div class="mg-head mg-habit ${h.kind || 'positive'}" title="${escapeHtml(h.name)}">${escapeHtml(h.name)}</div>`
+      ).join('');
+
+    let rows = '';
+    for (let d = 1; d <= lastDay; d++) {
+      const dateStr = `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      const isToday = dateStr === todayStr;
+      const isFuture = dateStr > todayStr;
+
+      const cells = monthState.habits.map(h => {
+        const st = monthState.logs.get(`${h.id}|${dateStr}`) || '';
+        const kind = h.kind || 'positive';
+        return `<button type="button" class="mg-cell ${st} ${kind}${isToday ? ' today-row' : ''}${isFuture ? ' future' : ''}"
+          data-habit="${h.id}" data-date="${dateStr}" ${isFuture ? 'disabled' : ''}
+          aria-label="${escapeHtml(h.name)} ${dateStr} ${st || 'blank'}">
+          ${st === 'done' ? '✓' : st === 'missed' ? '✕' : ''}</button>`;
+      }).join('');
+      rows += `<div class="mg-date ${isToday ? 'today' : ''}">${d}</div>${cells}`;
+    }
+
+    grid.style.setProperty('--habits', monthState.habits.length);
+    grid.innerHTML = head + rows;
+    grid.querySelectorAll('.mg-cell:not(:disabled)').forEach(c =>
+      c.addEventListener('click', () => toggleHabit(c.dataset.habit, c.dataset.date)));
+  }
+
+  function renderReview(y, m) {
+    const strip = document.getElementById('reviewStrip');
+    const textEl = document.getElementById('reviewText');
+    if (!strip || !textEl) return;
+    const realNow = new Date();
+    const isCurrentMonth = y === realNow.getFullYear() && m === realNow.getMonth();
+    strip.hidden = !isCurrentMonth;
+    if (!isCurrentMonth) return;
+
+    const yest = new Date(); yest.setDate(yest.getDate() - 1);
+    const yStr = yest.toLocaleDateString('en-CA');
+    const pos = monthState.habits.filter(h => (h.kind || 'positive') === 'positive');
+    const neg = monthState.habits.filter(h => h.kind === 'negative');
+    const done = pos.filter(h => monthState.logs.get(`${h.id}|${yStr}`) === 'done').length;
+    const slips = neg.filter(h => monthState.logs.get(`${h.id}|${yStr}`) === 'missed').length;
+
+    let worst = null, worstScore = 1.1;
+    for (const h of pos) {
+      let c = 0;
+      for (let i = 1; i <= 7; i++) {
+        const d = new Date(); d.setDate(d.getDate() - i);
+        if (monthState.logs.get(`${h.id}|${d.toLocaleDateString('en-CA')}`) === 'done') c++;
+      }
+      if (c / 7 < worstScore) { worstScore = c / 7; worst = h; }
+    }
+    textEl.innerHTML =
+      `Yesterday: <b>${done} of ${pos.length} done · ${slips} slip${slips === 1 ? '' : 's'}</b>` +
+      (worst ? ` · Neglected this week: <b>${escapeHtml(worst.name)}</b>` : '');
+  }
+
+  document.getElementById('reviewBtn')?.addEventListener('click', () => {
+    const yest = new Date(); yest.setDate(yest.getDate() - 1);
+    const yStr = yest.toLocaleDateString('en-CA');
+    const first = document.querySelector(`.mg-cell[data-date="${yStr}"]`);
+    first?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    document.querySelectorAll(`.mg-cell[data-date="${yStr}"]`)
+      .forEach(c => {
+        c.classList.add('today-row');
+        setTimeout(() => c.classList.remove('today-row'), 2400);
+      });
+  });
+
+  async function addHabit() {
+    if (!sb) { openModal(); return; }
+    const input = document.getElementById('newHabitName');
+    const name = input.value.trim();
+    if (!name) return;
+    const kind = document.getElementById('newHabitKind').value;
+    const maxSort = monthState.habits.reduce((mx, h) => Math.max(mx, h.sort || 0), 0);
+    await sb.from('habits').insert({
+      name,
+      kind,
+      icon: kind === 'negative' ? 'block' : 'check_circle',
+      sort: maxSort + 1,
+    });
+    input.value = '';
+    loadMonth();
+  }
+
+  document.getElementById('addHabitBtn')?.addEventListener('click', addHabit);
+  document.getElementById('newHabitName')?.addEventListener('keydown', e => {
+    if (e.key === 'Enter') addHabit();
+  });
+
+  async function removeHabit(id) {
+    if (!sb) return;
+    // soft delete: history stays, column disappears
+    await sb.from('habits').update({ active: false }).eq('id', id);
+    loadMonth();
+  }
+
+  async function toggleHabit(habitId, dateStr) {
+    if (dateStr > new Date().toLocaleDateString('en-CA')) return;
+    const habit = monthState.habits.find(h => h.id === habitId);
+    const mark = habit?.kind === 'negative' ? 'missed' : 'done';
+    const key = `${habitId}|${dateStr}`;
+    if (monthState.logs.get(key) === mark) {
+      monthState.logs.delete(key);
+      await sb.from('habit_logs').delete().eq('habit_id', habitId).eq('log_date', dateStr);
+    } else {
+      monthState.logs.set(key, mark);
+      await sb.from('habit_logs').upsert({ habit_id: habitId, log_date: dateStr, status: mark });
+    }
+    loadMonth();
+  }
+
   // ---------- Open loops ----------
   async function loadLoops() {
     if (!sb) return;
@@ -1149,28 +1596,64 @@
   async function loadTodayRail() {
     if (!sb) return;
 
-    // streak + count from real entry dates
+    // streak (with 1 freeze day per rolling 7) + count from real entry dates
     const { data: entries } = await sb.from('journal_entries')
       .select('entry_date').order('entry_date', { ascending: false });
     if (entries) {
       const days = new Set(entries.map(e => e.entry_date));
       let streak = 0;
+      let freezesUsed = 0;
       const d = new Date();
       if (!days.has(d.toLocaleDateString('en-CA'))) d.setDate(d.getDate() - 1);
-      while (days.has(d.toLocaleDateString('en-CA'))) { streak++; d.setDate(d.getDate() - 1); }
-      todayLabelEl.textContent = `${baseDateLabel} · ${streak}-day streak · ${entries.length} entries`;
+      while (true) {
+        const key = d.toLocaleDateString('en-CA');
+        if (days.has(key)) {
+          streak++;
+          d.setDate(d.getDate() - 1);
+        } else if (freezesUsed < 1 && streak > 0) {
+          freezesUsed++;
+          d.setDate(d.getDate() - 1);
+          if (!days.has(d.toLocaleDateString('en-CA'))) break;
+        } else {
+          break;
+        }
+      }
+      const freezeNote = freezesUsed ? ` · ${freezesUsed} freeze` : '';
+      todayLabelEl.textContent = `${baseDateLabel} · ${streak}-day streak${freezeNote} · ${entries.length} entries`;
     }
 
-    // memory: random extraction older than 14 days
-    const cutoff = new Date(Date.now() - 14 * 864e5).toISOString().slice(0, 10);
-    const { data: old } = await sb.from('extractions')
-      .select('entry_id, summary, journal_entries!inner(entry_date)')
-      .lt('journal_entries.entry_date', cutoff);
+    // memory: On this day (30 / 100 / 365 days ago), else random older than 14 days
     const body = document.getElementById('memoryBody');
+    const eyebrowEl = document.querySelector('#memoryCard .eyebrow');
     if (body) {
-      const validOld = (old || []).filter(r => r.summary && r.journal_entries?.entry_date);
-      if (validOld.length) {
-        const pick = validOld[Math.floor(Math.random() * validOld.length)];
+      let pick = null;
+      let label = 'From your journal';
+      for (const daysAgo of [30, 100, 365]) {
+        const dt = new Date();
+        dt.setDate(dt.getDate() - daysAgo);
+        const targetDate = dt.toLocaleDateString('en-CA');
+        const { data: match } = await sb.from('extractions')
+          .select('entry_id, summary, journal_entries!inner(entry_date)')
+          .eq('journal_entries.entry_date', targetDate)
+          .limit(1);
+        if (match?.length && match[0].summary) {
+          pick = match[0];
+          label = `${daysAgo} days ago`;
+          break;
+        }
+      }
+      if (!pick) {
+        const cutoff = new Date(Date.now() - 14 * 864e5).toISOString().slice(0, 10);
+        const { data: old } = await sb.from('extractions')
+          .select('entry_id, summary, journal_entries!inner(entry_date)')
+          .lt('journal_entries.entry_date', cutoff);
+        const validOld = (old || []).filter(r => r.summary && r.journal_entries?.entry_date);
+        if (validOld.length) {
+          pick = validOld[Math.floor(Math.random() * validOld.length)];
+        }
+      }
+      if (eyebrowEl) eyebrowEl.textContent = label;
+      if (pick) {
         body.className = '';
         body.innerHTML =
           `<p class="memory-quote">“${escapeHtml(pick.summary)}”</p>
@@ -1213,11 +1696,26 @@
   loadConfig();
   loadLoops();
   loadTodayRail();
+  loadMonthMoments();
   loadHeatmap();
   const initialHash = location.hash.replace('#', '');
   setView(VALID_VIEWS.includes(initialHash) ? initialHash : 'today', false);
 
-  if (new URLSearchParams(location.search).get('action') === 'record') {
+  const urlParams = new URLSearchParams(location.search);
+  if (urlParams.get('shared') === '1') {
+    const sharedText = [urlParams.get('title'), urlParams.get('text'), urlParams.get('url')]
+      .filter(Boolean).join('\n');
+    if (sharedText) {
+      transcriptEl.value = sharedText;
+      updateSaveState();
+      setView('today');
+      saveBtn.focus();
+    }
+  }
+
+  replayPendingQueue();
+
+  if (urlParams.get('action') === 'record') {
     setView('today');
     recBtn.scrollIntoView({ block: 'center' });
     recBtn.classList.add('pulse');

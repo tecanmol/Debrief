@@ -39,6 +39,25 @@ def fetch_open_loops():
         return []
 
 
+def fetch_yesterday_summary():
+    url = os.environ.get("SUPABASE_URL")
+    key = os.environ.get("SUPABASE_ANON_KEY")
+    if not url or not key:
+        return None
+    try:
+        res = requests.get(
+            f"{url}/rest/v1/extractions",
+            params={"select": "summary,journal_entries!inner(entry_date)",
+                    "order": "journal_entries(entry_date).desc", "limit": "1"},
+            headers={"apikey": key, "Authorization": f"Bearer {key}"}, timeout=10)
+        res.raise_for_status()
+        rows = res.json()
+        return rows[0]["summary"] if rows else None
+    except Exception as e:
+        print("yesterday fetch failed:", e)
+        return None
+
+
 def days_until_monthEnd():
     today = date.today()
     last_day = calendar.monthrange(today.year, today.month)[1]  # e.g. 31 for Aug, 30 for Sep
@@ -66,17 +85,20 @@ def main():
     days_left, target = days_until_monthEnd()
     target_str = f"{target.strftime('%B')} {target.day}"
 
-    if days_left == 0:
-        message = f"Today is {target_str} ⁉️"
-    elif days_left == 1:
-        message = f"⏳ 1 day left until {target_str}!"
-    else:
-        message = f"⏳ {days_left} days left until {target_str}!"
-
     loops = fetch_open_loops()
     if loops:
-        oldest = loops[0]["text"]
-        message += f"\n↻ {len(loops)} open loop(s). Oldest: {oldest}"
+        message = f"Still open: {loops[0]['text']}\nAny movement today? Record it."
+    elif (summary := fetch_yesterday_summary()):
+        message = f"Yesterday: {summary}\nWhat happened today?"
+    else:
+        message = "What did you do today??"
+
+    if days_left == 0:
+        message += f"\nToday is {target_str} ⁉️"
+    elif days_left == 1:
+        message += f"\n⏳ 1 day left until {target_str}!"
+    else:
+        message += f"\n⏳ {days_left} days left until {target_str}!"
 
     send_ntfy(topic, message)
 

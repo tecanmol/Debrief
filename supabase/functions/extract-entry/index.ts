@@ -184,13 +184,20 @@ async function extractOne(sb: any, entry: any) {
   const prompt = `Extract structured data from this personal journal entry dated ${entry.entry_date}.
 Rules:
 - Only include facts actually stated. Never invent people, places or tasks.
-- people: named people mentioned, excluding Anmol himself. places: locations mentioned.
-- projects: named projects/workstreams. topics: 2-5 short topic tags.
+- people: real named people mentioned. NEVER include Anmol himself.
+- places: locations mentioned.
+- projects: only named projects/products (e.g. MedGuard, Debrief, MunshiLM).
+  Never generic labels like "Agent", "demo", "slides", "project".
+- topics: specific searchable subjects (e.g. "LangChain", "logistic regression").
+  Never generic words like "learning", "work", "college", "AI", "demo", "slides".
+  Maximum 5 topics.
+- Use canonical names: "Krish Patil" not "Krish" when the full name is known
+  from context; otherwise keep as stated.
 - mood: one or two words. energy: 1 (drained) to 5 (buzzing), infer from tone.
-- decisions: choices the writer made. tasks: explicit things to do later.
+- decisions: choices Anmol made. tasks: explicit things to do later.
 - open_loops: unresolved questions, worries, or things awaiting someone/something.
 - summary: 1-2 sentences, third person. The journal belongs to Anmol;
-  always refer to him as "Anmol", never "the writer" or "the author".
+  always refer to him as "Anmol", never "the writer", "the author", or "the user".
 - The entry may mix English and Hindi (Hinglish). Extract in English.
 - ${imageParts.length} image(s) are attached in order. For each, fill images[] in the same order:
   caption = what the image shows, ocr_text = any visible text verbatim ("" if none),
@@ -388,7 +395,15 @@ Deno.serve(async (req) => {
       .eq("id", body.entry_id)
       .single();
     if (error) throw error;
-    if (!entry.transcript && !entry.audio_url) return Response.json({ skipped: "no transcript or audio" }, { headers: corsHeaders });
+    if (!entry.transcript && !entry.audio_url) {
+      const { count } = await sb
+        .from("entry_images")
+        .select("*", { count: "exact", head: true })
+        .eq("entry_id", entry.id);
+      if (!count) {
+        return Response.json({ skipped: "no transcript, audio, or images" }, { headers: corsHeaders });
+      }
+    }
     const x = await extractOne(sb, entry);
     return Response.json({ ok: true, extraction: x }, { headers: corsHeaders });
   } catch (e) {

@@ -1,0 +1,28 @@
+name: Monthly Supabase Backup
+on:
+  schedule:
+    - cron: "0 3 1 * *"   # 1st of every month at 03:00 UTC
+  workflow_dispatch:
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Dump tables to JSON
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          mkdir -p backup
+          for table in journal_entries extractions entry_images open_loops; do
+            curl -sf \
+              -H "apikey: $SUPABASE_ANON_KEY" \
+              -H "Authorization: Bearer $SUPABASE_ANON_KEY" \
+              "$SUPABASE_URL/rest/v1/$table?select=*" \
+              -o "backup/$table.json"
+          done
+      - name: Upload backup artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: debrief-backup-${{ github.run_id }}
+          path: backup/
+          retention-days: 90

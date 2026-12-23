@@ -1930,3 +1930,483 @@ header#appHeader{
   font-family:'IBM Plex Mono', monospace;
   margin:0;
 }
+
+
+/* ---------- Batches 3a, 3b & 5b: graph controls, highlight & toast ---------- */
+.legend-btn{
+  display:inline-flex;
+  align-items:center;
+  gap:7px;
+  background:none;
+  border:1px solid transparent;
+  border-radius:999px;
+  padding:4px 10px;
+  color:var(--text-2);
+  font-family:'Inter', sans-serif;
+  font-size:13px;
+  cursor:pointer;
+  transition:opacity .15s, border-color .15s, background .15s;
+}
+.legend-btn:hover{
+  background:rgba(255,255,255,0.05);
+  border-color:var(--border);
+}
+.legend-btn.is-hidden{
+  opacity:0.35;
+  text-decoration:line-through;
+}
+.map-controls{
+  display:flex;
+  align-items:center;
+  gap:10px;
+  flex-wrap:wrap;
+}
+#graphSearch{
+  width:180px;
+  padding:7px 12px;
+  font-size:13px;
+  border-radius:999px;
+}
+@media (max-width:640px){
+  #graphSearch{
+    width:100%;
+  }
+  .map-controls{
+    width:100%;
+  }
+}
+.entry-card.highlight{
+  border-color:var(--amber);
+  box-shadow:0 0 0 3px rgba(245,197,66,0.25);
+}
+.toast{
+  position:fixed;
+  left:50%;
+  bottom:24px;
+  transform:translateX(-50%);
+  z-index:80;
+  background:rgba(21,25,35,0.96);
+  border:1px solid rgba(245,197,66,0.45);
+  color:var(--text);
+  font-family:'IBM Plex Mono', monospace;
+  font-size:12.5px;
+  padding:10px 18px;
+  border-radius:999px;
+  box-shadow:var(--shadow);
+  animation:viewFade .2s ease both;
+}
+@media (max-width:720px){
+  .toast{
+    bottom:calc(84px + env(safe-area-inset-bottom));
+  }
+}
+
+
+/* ---------- Month view: habit grid ---------- */
+#monthGrid{
+  display:grid;
+  grid-template-columns:36px minmax(120px, 1fr) repeat(var(--habits, 5), 40px);
+  gap:4px 3px;
+  align-items:center;
+  overflow-x:auto;
+  padding:18px 20px;
+  background:linear-gradient(180deg, rgba(255,255,255,0.035), rgba(255,255,255,0.012));
+  border:1px solid var(--border);
+  border-radius:var(--radius);
+  box-shadow:var(--shadow);
+}
+.mg-head{
+  font-family:'IBM Plex Mono', monospace;
+  font-size:11px;
+  text-transform:uppercase;
+  letter-spacing:.08em;
+  color:var(--muted);
+  text-align:center;
+  padding-bottom:8px;
+}
+.mg-habit .material-symbols-outlined{
+  font-size:18px;
+  color:var(--text-2);
+  vertical-align:middle;
+}
+.mg-moment{
+  text-align:left;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  font-size:13px;
+  color:var(--text-2);
+  padding-right:8px;
+}
+.mg-date{
+  font-family:'IBM Plex Mono', monospace;
+  text-align:center;
+  font-size:12.5px;
+  color:var(--muted);
+}
+.mg-date.today{
+  color:var(--amber);
+  font-weight:700;
+}
+.mg-cell{
+  height:34px;
+  border-radius:9px;
+  cursor:pointer;
+  background:rgba(255,255,255,0.03);
+  border:1px solid rgba(255,255,255,0.06);
+  color:var(--amber);
+  font-size:16px;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  transition:background .15s, border-color .15s, transform .1s;
+}
+.mg-cell:hover{
+  border-color:rgba(245,197,66,0.35);
+}
+.mg-cell:active{
+  transform:scale(0.92);
+}
+.mg-cell.done{
+  background:rgba(245,197,66,0.16);
+  border-color:rgba(245,197,66,0.45);
+}
+.mg-cell.missed{
+  color:var(--coral);
+}
+
+
+/* ---------- Month view slice 3: habit manager + kinds ---------- */
+#habitManager{
+  margin:18px 0 16px;
+  padding:16px 18px;
+  background:linear-gradient(180deg, rgba(255,255,255,0.035), rgba(255,255,255,0.012));
+  border:1px solid var(--border);
+  border-radius:var(--radius);
+  box-shadow:var(--shadow);
+}
+.habit-add-row{
+  display:flex;
+  gap:10px;
+  flex-wrap:wrap;
+  align-items:center;
+}
+#newHabitName{
+  flex:1;
+  min-width:160px;
+  padding:10px 14px;
+  font-size:13.5px;
+}
+#newHabitKind{
+  background:rgba(0,0,0,0.25);
+  border:1px solid var(--border);
+  border-radius:12px;
+  color:var(--text);
+  font-family:'Inter', sans-serif;
+  font-size:13px;
+  padding:10px 12px;
+  cursor:pointer;
+}
+#newHabitKind:focus{
+  outline:none;
+  border-color:rgba(245,197,66,0.55);
+}
+#habitChips{
+  display:flex;
+  flex-wrap:wrap;
+  gap:6px;
+  margin-top:12px;
+}
+#habitChips:empty{
+  display:none;
+}
+.habit-chip{
+  display:inline-flex;
+  gap:6px;
+  align-items:center;
+  padding:4px 10px;
+  border-radius:999px;
+  border:1px solid rgba(255,255,255,0.1);
+  background:rgba(255,255,255,0.03);
+  color:var(--text-2);
+  font-size:12px;
+}
+.habit-chip.negative{
+  border-color:rgba(224,122,95,0.5);
+  color:var(--coral);
+}
+.habit-chip button{
+  background:none;
+  border:none;
+  color:inherit;
+  cursor:pointer;
+  font-size:14px;
+  line-height:1;
+  padding:0 2px;
+  opacity:0.75;
+}
+.habit-chip button:hover{
+  opacity:1;
+}
+.mg-habit.negative .material-symbols-outlined{
+  color:var(--coral);
+}
+.mg-cell.missed{
+  background:rgba(224,122,95,0.16);
+  border-color:rgba(224,122,95,0.45);
+  color:var(--coral);
+}
+
+.mg-cell.future,
+.mg-cell:disabled{
+  opacity:0.35;
+  cursor:default;
+  pointer-events:none;
+}
+
+/* ---------- Today month-in-review moments card ---------- */
+#monthMomentsCard[hidden]{
+  display:none;
+}
+.moments-heading{
+  font-family:'Fraunces', Georgia, serif;
+  font-size:19px;
+  font-weight:500;
+  margin:0 0 10px;
+  color:var(--text);
+}
+.moment-row{
+  display:flex;
+  gap:10px;
+  width:100%;
+  text-align:left;
+  background:none;
+  border:none;
+  border-bottom:1px dashed rgba(255,255,255,0.08);
+  padding:7px 0;
+  font-size:13px;
+  line-height:1.45;
+  color:var(--text-2);
+  cursor:pointer;
+  transition:opacity .15s;
+}
+.moment-row:last-child{
+  border-bottom:none;
+}
+.moment-row:hover{
+  opacity:0.8;
+}
+.moment-row b{
+  font-family:'IBM Plex Mono', monospace;
+  font-weight:600;
+  color:var(--amber);
+  width:24px;
+  flex-shrink:0;
+}
+.moment-row span{
+  flex:1;
+  min-width:0;
+}
+.moments-footer{
+  font-family:'IBM Plex Mono', monospace;
+  font-size:11px;
+  color:var(--muted);
+  margin:10px 0 0;
+}
+
+@media (max-width:720px){
+  .habit-add-row{
+    display:flex;
+    flex-wrap:wrap;
+    gap:8px;
+  }
+  #newHabitName{
+    flex:1 1 100%;
+  }
+  #newHabitKind{
+    flex:1;
+  }
+  #habitChips{
+    flex:1 1 100%;
+  }
+  #tabBar button{
+    font-size:10.5px;
+    padding:6px 4px;
+  }
+}
+
+
+/* ---------- Month Stitch restyle ---------- */
+#view-month{
+  max-width:760px;
+  margin:0 auto;
+}
+.month-title-row{
+  display:flex;
+  align-items:center;
+  gap:14px;
+  margin-bottom:4px;
+}
+.month-title-row h2{
+  margin:0;
+  font-family:'Fraunces', Georgia, serif;
+  font-size:32px;
+  font-weight:600;
+  color:var(--text);
+}
+.ghost-btn{
+  padding:6px 13px;
+  font-size:13px;
+  background:rgba(255,255,255,0.03);
+  border:1px solid var(--border);
+  color:var(--text-2);
+  border-radius:10px;
+  cursor:pointer;
+}
+.ghost-btn:hover{
+  color:var(--text);
+  border-color:rgba(255,255,255,0.16);
+}
+#reviewStrip{
+  display:flex;
+  align-items:center;
+  gap:12px;
+  padding:12px 16px;
+  margin:16px 0 14px;
+  background:linear-gradient(180deg, rgba(255,255,255,0.04), rgba(255,255,255,0.015));
+  border:1px solid var(--border);
+  border-radius:var(--radius);
+  box-shadow:var(--shadow);
+}
+#reviewStrip .material-symbols-outlined{
+  color:var(--amber);
+  font-size:20px;
+  flex-shrink:0;
+}
+#reviewText{
+  flex:1;
+  font-size:13.5px;
+  line-height:1.45;
+  color:var(--text-2);
+}
+#reviewText b{
+  color:var(--text);
+  font-weight:600;
+}
+#reviewStrip[hidden]{
+  display:none;
+}
+#matrixCard{
+  padding:20px 18px 16px;
+  overflow-x:auto;
+  background:linear-gradient(180deg, rgba(255,255,255,0.035), rgba(255,255,255,0.012));
+  border:1px solid var(--border);
+  border-radius:var(--radius);
+  box-shadow:var(--shadow);
+}
+#matrixCard #monthGrid{
+  display:grid;
+  justify-content:center;
+  grid-template-columns:36px repeat(var(--habits, 5), 44px);
+  gap:4px;
+  align-items:center;
+  padding:0;
+  background:none;
+  border:none;
+  box-shadow:none;
+  border-radius:0;
+}
+#matrixCard .mg-cell{
+  width:44px;
+  height:38px;
+  padding:0;
+  border-radius:9px;
+  background:#10131c;
+  border:1px solid rgba(255,255,255,0.08);
+  color:var(--amber);
+  font-size:16px;
+  cursor:pointer;
+}
+#matrixCard .mg-cell.done{
+  background:rgba(59,122,87,0.28);
+  border-color:rgba(245,197,66,0.55);
+}
+#matrixCard .mg-cell.missed{
+  background:rgba(224,122,95,0.22);
+  border-color:rgba(224,122,95,0.55);
+  color:var(--coral);
+}
+#matrixCard .mg-cell.negative{
+  background:rgba(224,122,95,0.05);
+}
+#matrixCard .mg-cell.negative.missed{
+  background:rgba(224,122,95,0.22);
+}
+#matrixCard .mg-cell.today-row{
+  box-shadow:inset 0 0 0 1px rgba(245,197,66,0.38);
+}
+#matrixCard .mg-cell:disabled,
+#matrixCard .mg-cell.future{
+  opacity:0.32;
+  cursor:default;
+}
+#matrixCard .mg-date.today{
+  color:var(--amber);
+  font-weight:700;
+}
+#matrixCard .mg-habit{
+  writing-mode:vertical-rl;
+  transform:rotate(180deg);
+  font-family:'IBM Plex Mono', monospace;
+  font-size:11px;
+  letter-spacing:.06em;
+  text-transform:uppercase;
+  color:var(--muted);
+  justify-self:center;
+  align-self:end;
+  white-space:nowrap;
+  max-height:120px;
+  padding:0 0 8px;
+}
+#matrixCard .mg-habit.negative{
+  color:var(--coral);
+}
+#matrixCard .mg-head.mg-date{
+  align-self:end;
+  padding-bottom:8px;
+}
+.mg-legend{
+  text-align:center;
+  color:var(--muted);
+  font-family:'IBM Plex Mono', monospace;
+  font-size:11.5px;
+  margin:14px 0 0;
+}
+@media (max-width:720px){
+  .month-title-row h1{
+    font-size:28px;
+  }
+  #reviewStrip{
+    flex-wrap:wrap;
+  }
+  #reviewBtn{
+    width:100%;
+  }
+  #matrixCard{
+    padding:16px 12px 14px;
+  }
+  #matrixCard #monthGrid{
+    grid-template-columns:28px repeat(var(--habits, 5), 36px);
+    gap:3px;
+  }
+  #matrixCard .mg-cell{
+    width:36px;
+    height:36px;
+  }
+  #newHabitName{
+    flex:1 1 100%;
+  }
+  #view-month{
+    padding-bottom:24px;
+  }
+}

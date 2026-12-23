@@ -73,16 +73,20 @@ async function embedQuery(text: string) {
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   try {
-    const { question } = await req.json();
+    const { question, previous } = await req.json();
     if (!question) throw new Error("question required");
 
     const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+
+    const prevParseContext = previous?.question
+      ? `Previous question: ${previous.question}\nIf the new question is a follow-up (e.g. "what about September?", "tell me more"), rewrite search_query using the previous question's topic.\n`
+      : "";
 
     // 1. Parse: search query + optional date range
     const parsed = JSON.parse(await gemini({
       contents: [{ parts: [{ text:
         `Today is ${today}. Parse this question about a personal journal.
-Return search_query (the topic to search, without date words),
+${prevParseContext}Return search_query (the topic to search, without date words),
 date_from and date_to as YYYY-MM-DD or null if no time range is implied.
 "last week" = the 7 days before today. "in August" = that month, most recent occurrence.
 Question: ${question}` }] }],
@@ -127,6 +131,10 @@ Question: ${question}` }] }],
       `[${r.entry_date}] ${r.summary ?? ""}\n${r.transcript ?? ""}`
     ).join("\n\n---\n\n");
 
+    const prevAnswerContext = previous?.question && previous?.answer
+      ? `Previous Q: ${previous.question}\nPrevious A: ${previous.answer}\n\n`
+      : "";
+
     const REFUSAL_TEXT = "I couldn't find any journal entries about that.";
     const answer = (await gemini({
       contents: [{ parts: [{ text:
@@ -136,7 +144,7 @@ If the entries do not answer the question, reply exactly: ${REFUSAL_TEXT}
 Be concise and specific.
 Today is ${today}.
 
-Question: ${question}
+${prevAnswerContext}Question: ${question}
 
 Entries:
 ${context}` }] }],
