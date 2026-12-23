@@ -710,11 +710,48 @@ audio{
   opacity:0.75;
 }
 #graph {
-  height:480px;
+  height:65vh;
+  border-radius:18px;
+  border:1px solid rgba(255,255,255,0.06);
+  background:
+    radial-gradient(600px 400px at 50% 42%, rgba(245,197,66,0.06), transparent 65%),
+    radial-gradient(rgba(255,240,220,0.05) 1px, transparent 1px),
+    radial-gradient(120% 120% at 50% 40%, #171a24 0%, #0d0f14 75%);
+  background-size:auto, 24px 24px, auto;
+  overflow:hidden;
+}
+.graph-toggle{
+  display:inline-flex;
+  gap:2px;
+  padding:3px;
   background:var(--ink);
   border:1px solid var(--line-strong);
-  border-radius:12px;
-  overflow:hidden;
+  border-radius:999px;
+}
+.graph-toggle button{
+  font-family:'IBM Plex Mono',monospace;
+  font-size:11.5px;
+  color:var(--mist);
+  background:transparent;
+  border:none;
+  border-radius:999px;
+  padding:5px 12px;
+  cursor:pointer;
+  transition:background .15s, color .15s;
+}
+.graph-toggle button:hover{
+  color:var(--paper);
+}
+.graph-toggle button.active{
+  background:rgba(232,163,61,0.18);
+  color:var(--amber);
+}
+#graph.cosmos {
+  background:
+    radial-gradient(closest-side at 50% 50%, transparent 62%, rgba(0,0,0,0.9) 98%),
+    radial-gradient(500px 380px at 50% 46%, rgba(109,142,160,0.10), transparent 65%),
+    #050607;
+  background-size:auto;
 }
 #graphDetail {
   margin-top:14px;

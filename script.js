@@ -678,6 +678,53 @@
     projects: '#f2cc8f', topics: '#6d8ea0',
   };
   let graphNetwork = null;
+  let graphMode = 'readable';
+  let graphRows = null;
+  let nodeRank = new Map();   // id -> rank index
+  let labelBucket = -1;
+  let nodesDS = null;
+
+  function applyLabelBucket(scale) {
+    if (!nodesDS) return;
+    const bucket = scale < 0.55 ? 0 : scale < 0.9 ? 1 : 2;
+    if (bucket === labelBucket) return;
+    labelBucket = bucket;
+
+    const updates = [];
+    nodeRank.forEach((rank, id) => {
+      let size = 0, alpha = 0;
+      if (bucket === 2)      { size = rank < 15 ? 14 : rank < 40 ? 11 : 9;  alpha = rank < 15 ? 1 : rank < 40 ? 0.7 : 0.5; }
+      else if (bucket === 1) { size = rank < 15 ? 14 : rank < 40 ? 11 : 0;  alpha = rank < 15 ? 1 : 0.7; }
+      else                   { size = rank < 12 ? 13 : 0;                    alpha = 1; }
+
+      updates.push({
+        id,
+        font: {
+          size,
+          color: `rgba(237,228,211,${alpha})`,
+          strokeWidth: 3,
+          strokeColor: graphMode === 'cosmos' ? '#050607' : '#0d0f14',
+          face: 'Inter, system-ui, sans-serif',
+        },
+      });
+    });
+    nodesDS.update(updates);
+  }
+
+  const modeReadableBtn = document.getElementById('modeReadable');
+  const modeCosmosBtn = document.getElementById('modeCosmos');
+
+  function setGraphMode(mode) {
+    graphMode = mode;
+    if (modeReadableBtn) modeReadableBtn.classList.toggle('active', mode === 'readable');
+    if (modeCosmosBtn) modeCosmosBtn.classList.toggle('active', mode === 'cosmos');
+    const container = document.getElementById('graph');
+    if (container) container.classList.toggle('cosmos', mode === 'cosmos');
+    buildGraph();
+  }
+
+  if (modeReadableBtn) modeReadableBtn.addEventListener('click', () => setGraphMode('readable'));
+  if (modeCosmosBtn) modeCosmosBtn.addEventListener('click', () => setGraphMode('cosmos'));
 
   function scrollToEntry(entryId) {
     setView('log');
@@ -699,8 +746,6 @@
 
   async function loadGraph() {
     if (!sb || typeof vis === 'undefined') return;
-    const container = document.getElementById('graph');
-    if (!container) return;
     graphDirty = false;
 
     const { data, error } = await sb
@@ -708,11 +753,33 @@
       .select('entry_id, summary, people, places, projects, topics, journal_entries(entry_date)');
     if (error) { console.error('graph load failed', error); return; }
 
+    graphRows = data || [];
+    buildGraph();
+  }
+
+  function buildGraph() {
+    if (!graphRows || typeof vis === 'undefined') return;
+    const container = document.getElementById('graph');
+    if (!container) return;
+
+    const isCosmos = graphMode === 'cosmos';
+    const detail = document.getElementById('graphDetail');
+    if (detail) detail.innerHTML = '';
+
     const nodes = new Map();   // key -> {id, label, type, count, entries:[]}
     const edgeCounts = new Map();
+    const entryById = new Map();
+    const entryLinks = [];
 
-    for (const row of data || []) {
+    for (const row of graphRows) {
       const seen = [];
+      const entryDate = row.journal_entries?.entry_date || '';
+      entryById.set('entry:' + row.entry_id, {
+        id: row.entry_id,
+        date: entryDate,
+        summary: row.summary || '',
+      });
+
       for (const type of Object.keys(TYPE_COLORS)) {
         for (const raw of row[type] || []) {
           const label = raw.trim();
@@ -722,8 +789,9 @@
           const n = nodes.get(key);
           if (!seen.includes(key)) {
             n.count++;
-            n.entries.push({ id: row.entry_id, date: row.journal_entries?.entry_date, summary: row.summary });
+            n.entries.push({ id: row.entry_id, date: entryDate, summary: row.summary });
             seen.push(key);
+            entryLinks.push({ entityId: key, entryId: 'entry:' + row.entry_id, type });
           }
         }
       }
@@ -735,55 +803,170 @@
         }
     }
 
-    // keep the 80 most-mentioned entities — full set is a hairball
-    const kept = [...nodes.values()].sort((a, b) => b.count - a.count).slice(0, 80);
+    const sorted = [...nodes.values()].sort((a, b) => b.count - a.count);
+    const kept = isCosmos ? sorted : sorted.slice(0, 80);
     const keptIds = new Set(kept.map(n => n.id));
+    const maxCount = Math.max(1, ...kept.map(n => n.count));
+    nodeRank.clear();
 
-    const visNodes = new vis.DataSet(kept.map(n => ({
-      id: n.id,
-      label: n.label,
-      value: n.count,
-      color: TYPE_COLORS[n.type],
-      title: `${n.type} · mentioned ${n.count}×`,
-    })));
-    const visEdges = new vis.DataSet(
-      [...edgeCounts.entries()]
-        .filter(([k]) => { const [a, b] = k.split('|'); return keptIds.has(a) && keptIds.has(b); })
-        .map(([k, w]) => { const [a, b] = k.split('|'); return { from: a, to: b, value: w }; })
-    );
+    const nodeItems = kept.map((n, i) => {
+      nodeRank.set(n.id, i);
+      const entityColor = TYPE_COLORS[n.type];
+      if (isCosmos) {
+        return {
+          id: n.id,
+          label: n.label,
+          size: 2 + 7 * Math.sqrt(n.count / maxCount),
+          borderWidth: 0,
+          color: {
+            background: entityColor,
+            border: 'transparent',
+            highlight: { background: entityColor, border: '#f3efe6' },
+            hover: { background: entityColor, border: '#f3efe6' },
+          },
+          shadow: { enabled: true, color: entityColor, size: 22, x: 0, y: 0 },
+          font: {
+            size: i < 12 ? 12 : 0,
+            color: '#ede4d3',
+            strokeWidth: 4,
+            strokeColor: '#050607',
+            face: 'Inter, system-ui, sans-serif',
+          },
+          title: `${n.type} · mentioned ${n.count}×`,
+        };
+      }
+      const tier = i < 15 ? 1 : i < 40 ? 2 : 3;
+      return {
+        id: n.id,
+        label: n.label,
+        size: 6 + 16 * Math.sqrt(n.count / maxCount),
+        color: {
+          background: entityColor,
+          border: '#0d0f14',
+          highlight: { background: entityColor, border: '#f3efe6' },
+          hover: { background: entityColor, border: '#f3efe6' },
+        },
+        font: {
+          size: tier === 1 ? 14 : tier === 2 ? 11 : 9,
+          color: tier === 1 ? '#ede4d3'
+               : tier === 2 ? 'rgba(237,228,211,0.7)'
+               : 'rgba(237,228,211,0.45)',
+          strokeWidth: 3,
+          strokeColor: '#0d0f14',
+          face: 'Inter, system-ui, sans-serif',
+        },
+        title: `${n.type} · mentioned ${n.count}×`,
+      };
+    });
+
+    const edgeItems = [];
+    if (isCosmos) {
+      for (const [starId, info] of entryById.entries()) {
+        nodeItems.push({
+          id: starId,
+          label: '',
+          shape: 'dot',
+          size: 3.5,
+          borderWidth: 0,
+          color: { background: 'rgba(237,228,211,0.55)', border: 'transparent' },
+          shadow: { enabled: true, color: 'rgba(237,228,211,0.35)', size: 8, x: 0, y: 0 },
+          title: `[${info.date}] ${info.summary}`.slice(0, 120),
+        });
+      }
+      for (const link of entryLinks) {
+        edgeItems.push({
+          from: link.entityId,
+          to: link.entryId,
+          width: 0.5,
+          color: { color: TYPE_COLORS[link.type], opacity: 0.22 },
+          smooth: { type: 'curvedCW', roundness: 0.25 },
+        });
+      }
+      for (const [k] of edgeCounts.entries()) {
+        const [a, b] = k.split('|');
+        if (!keptIds.has(a) || !keptIds.has(b)) continue;
+        edgeItems.push({
+          from: a,
+          to: b,
+          width: 0.4,
+          color: { color: '#d6c7b2', opacity: 0.08 },
+          smooth: { type: 'curvedCW', roundness: 0.15 },
+        });
+      }
+    } else {
+      let filteredEdges = [...edgeCounts.entries()]
+        .filter(([k]) => { const [a, b] = k.split('|'); return keptIds.has(a) && keptIds.has(b); });
+      if (filteredEdges.length > 250) {
+        filteredEdges = filteredEdges.filter(([, w]) => w > 1);
+      }
+      const maxWeight = Math.max(1, ...filteredEdges.map(([, w]) => w));
+      for (const [k, w] of filteredEdges) {
+        const [a, b] = k.split('|');
+        edgeItems.push({
+          from: a,
+          to: b,
+          width: 0.5 + 2 * (w / maxWeight),
+          color: { color: '#d6c7b2', opacity: 0.08 + 0.37 * (w / maxWeight) },
+          smooth: { type: 'curvedCW', roundness: 0.15 },
+        });
+      }
+    }
 
     if (graphNetwork) graphNetwork.destroy();
+    nodesDS = new vis.DataSet(nodeItems);
     graphNetwork = new vis.Network(
       container,
-      { nodes: visNodes, edges: visEdges },
+      { nodes: nodesDS, edges: new vis.DataSet(edgeItems) },
       {
         nodes: {
           shape: 'dot',
-          scaling: { min: 6, max: 28 },
-          font: { size: 13, color: '#f3efe6', face: 'Inter, sans-serif' },
-          borderWidth: 1.5,
+          borderWidth: isCosmos ? 0 : 1.5,
         },
         edges: {
-          color: { color: '#f3efe6', opacity: 0.22 },
-          scaling: { min: 1, max: 5 },
-          smooth: { type: 'continuous' },
+          smooth: { type: 'curvedCW', roundness: isCosmos ? 0.25 : 0.15 },
         },
         interaction: { hover: true, tooltipDelay: 120 },
-        physics: { solver: 'forceAtlas2Based', stabilization: { iterations: 150 } },
+        physics: {
+          solver: 'forceAtlas2Based',
+          forceAtlas2Based: {
+            gravitationalConstant: isCosmos ? -35 : -60,
+            springLength: isCosmos ? 90 : 140,
+            springConstant: 0.04,
+            damping: 0.5,
+          },
+          stabilization: { iterations: 250 },
+        },
       }
     );
 
+    graphNetwork.on('zoom', params => applyLabelBucket(params.scale));
+    labelBucket = -1;
+    applyLabelBucket(graphNetwork.getScale());
+
+    graphNetwork.once('stabilizationIterationsDone', () => {
+      graphNetwork.setOptions({ physics: false });
+      applyLabelBucket(graphNetwork.getScale());
+    });
+
     const byId = new Map(kept.map(n => [n.id, n]));
     graphNetwork.on('click', params => {
-      const detail = document.getElementById('graphDetail');
-      if (!params.nodes.length) { detail.innerHTML = ''; return; }
-      const n = byId.get(params.nodes[0]);
-      detail.innerHTML =
-        `<div><strong>${escapeHtml(n.label)}</strong><span class="graph-meta">${n.type} · ${n.count}×</span></div>` +
-        n.entries.map(e =>
-          `<div class="graph-entry"><a href="#" data-entry="${e.id}">[${e.date}]</a>${escapeHtml(e.summary || '')}</div>`
-        ).join('');
-      detail.querySelectorAll('a[data-entry]').forEach(a =>
+      const detailEl = document.getElementById('graphDetail');
+      if (!params.nodes.length) { detailEl.innerHTML = ''; return; }
+      const clickedId = params.nodes[0];
+      if (clickedId.startsWith('entry:')) {
+        const info = entryById.get(clickedId);
+        if (!info) return;
+        detailEl.innerHTML = `<div class="graph-entry"><a href="#" data-entry="${info.id}">[${info.date}]</a>${escapeHtml(info.summary)}</div>`;
+      } else {
+        const n = byId.get(clickedId);
+        if (!n) return;
+        detailEl.innerHTML =
+          `<div><strong>${escapeHtml(n.label)}</strong><span class="graph-meta">${n.type} · ${n.count}×</span></div>` +
+          n.entries.map(e =>
+            `<div class="graph-entry"><a href="#" data-entry="${e.id}">[${e.date}]</a>${escapeHtml(e.summary || '')}</div>`
+          ).join('');
+      }
+      detailEl.querySelectorAll('a[data-entry]').forEach(a =>
         a.addEventListener('click', ev => {
           ev.preventDefault();
           scrollToEntry(a.dataset.entry);
