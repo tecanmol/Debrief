@@ -1,22 +1,37 @@
 :root{
-  --ink:#12141c;
-  --panel:#1b1e29;
-  --panel-raised:#22263380;
-  --paper:#f3efe6;
-  --mist:#8a8fa3;
-  --amber:#e8a33d;
-  --pulse:#e8654f;
-  --line: rgba(243,239,230,0.09);
-  --line-strong: rgba(243,239,230,0.16);
+  --bg:#0d0f14;
+  --surface:#151923;
+  --surface-2:#1b2130;
+  --border:rgba(255,255,255,0.07);
+  --text:#ede4d3;
+  --text-2:#a8b2c1;
+  --muted:#748196;
+  --amber:#f5c542;
+  --coral:#e07a5f;
+  --radius:20px;
+  --shadow:0 18px 40px rgba(0,0,0,0.35), inset 0 1px 0 rgba(255,255,255,0.05);
+
+  /* legacy aliases mapped to new tokens */
+  --ink:var(--bg);
+  --panel:var(--surface);
+  --panel-raised:rgba(27,33,48,0.65);
+  --paper:var(--text);
+  --mist:var(--text-2);
+  --pulse:var(--coral);
+  --line:var(--border);
+  --line-strong:rgba(255,255,255,0.12);
 }
 *{box-sizing:border-box;}
 html,body{margin:0;padding:0;}
 body{
   background:
-    radial-gradient(ellipse 900px 500px at 50% -10%, #232739 0%, transparent 60%),
-    var(--ink);
-  color:var(--paper);
-  font-family:'Inter',sans-serif;
+    radial-gradient(900px 500px at 50% -10%, rgba(245,197,66,0.07), transparent 60%),
+    radial-gradient(700px 500px at 85% 110%, rgba(129,178,154,0.05), transparent 60%),
+    var(--bg);
+  color:var(--text);
+  font-family:'Inter', system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size:15px;
+  line-height:1.6;
   min-height:100vh;
   -webkit-font-smoothing:antialiased;
 }
@@ -43,19 +58,19 @@ header{
 .eyebrow{
   font-family:'IBM Plex Mono',monospace;
   font-size:11px;
-  letter-spacing:0.14em;
+  letter-spacing:0.22em;
   text-transform:uppercase;
   color:var(--amber);
   margin:0 0 10px;
 }
 h1{
-  font-family:'Fraunces',serif;
+  font-family:'Fraunces', Georgia, "Times New Roman", serif;
   font-optical-sizing:auto;
   font-weight:600;
-  font-size:38px;
-  line-height:1;
+  font-size:40px;
+  line-height:1.1;
   margin:0 0 8px;
-  letter-spacing:-0.01em;
+  letter-spacing:-0.02em;
 }
 .subdate{
   font-family:'IBM Plex Mono',monospace;
@@ -105,10 +120,11 @@ h1{
   border:none;
   cursor:pointer;
   background:var(--paper);
+  box-shadow:0 0 0 10px rgba(224,122,95,0.10), 0 0 44px rgba(224,122,95,0.28);
   display:flex;
   align-items:center;
   justify-content:center;
-  transition:background .2s, transform .1s;
+  transition:background .2s, transform .1s, box-shadow .2s;
 }
 .rec-btn:active{transform:scale(0.96);}
 .rec-btn .dot{
@@ -1011,8 +1027,8 @@ audio{
   color:var(--paper);
 }
 .tab.active{
-  background:rgba(243,239,230,0.09);
-  color:var(--paper);
+  background:rgba(245,197,66,0.16);
+  color:var(--amber);
 }
 .tab-icon{
   width:16px;
@@ -1075,11 +1091,11 @@ audio{
 }
 .view.active{
   display:block;
-  animation:viewFade .18s ease-out;
+  animation:viewFade .25s ease both;
 }
 @keyframes viewFade{
-  from{opacity:0; transform:translateY(4px);}
-  to{opacity:1; transform:translateY(0);}
+  from{opacity:0; transform:translateY(6px);}
+  to{opacity:1; transform:none;}
 }
 @media (prefers-reduced-motion: reduce){
   .view.active{animation:none;}
@@ -1272,4 +1288,63 @@ audio{
   #recentSection{
     padding:18px 16px;
   }
+}
+
+
+/* ---------- UI-2 material & elevation ---------- */
+.recorder,
+#loopsSection,
+#recentSection,
+#askSection,
+#timelineSection,
+#mapSection{
+  background:linear-gradient(180deg, rgba(255,255,255,0.035), rgba(255,255,255,0.012));
+  border:1px solid var(--border);
+  border-radius:var(--radius);
+  box-shadow:var(--shadow);
+}
+h2{
+  font-family:'Fraunces', Georgia, serif;
+}
+.btn{
+  border-radius:12px;
+  padding:10px 18px;
+  color:var(--text-2);
+  border:1px solid var(--border);
+  transition:background .15s, border-color .15s, color .15s, filter .15s, opacity .15s;
+}
+.btn.primary,
+#askBtn{
+  background:var(--amber);
+  color:#1a1405;
+  border:0;
+  border-radius:12px;
+  padding:10px 18px;
+  font-weight:650;
+}
+.btn.primary:not(:disabled):hover,
+#askBtn:not(:disabled):hover{
+  background:var(--amber);
+  filter:brightness(1.07);
+}
+textarea.transcript,
+input[type="text"],
+input[type="search"]{
+  background:rgba(0,0,0,0.25);
+  border:1px solid var(--border);
+  border-radius:14px;
+  color:var(--text);
+  padding:14px 16px;
+  transition:border-color .15s, box-shadow .15s;
+}
+textarea.transcript:focus,
+input[type="text"]:focus,
+input[type="search"]:focus{
+  outline:none;
+  border-color:rgba(245,197,66,0.55);
+  box-shadow:0 0 0 3px rgba(245,197,66,0.15);
+}
+.graph-toggle button.active{
+  background:rgba(245,197,66,0.16);
+  color:var(--amber);
 }
