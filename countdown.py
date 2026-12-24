@@ -1,11 +1,16 @@
 import argparse
 import calendar
 import os
-from datetime import date
+from datetime import datetime, timedelta, timezone
 
-import requests 
+import requests
 
+IST = timezone(timedelta(hours=5, minutes=30))
 topic = os.environ["NTFY_TOPIC"]
+
+
+def today_ist():
+    return datetime.now(IST).date()
 
 
 def send_ntfy(topic, message, title="What did you do today??"):
@@ -19,16 +24,23 @@ def send_ntfy(topic, message, title="What did you do today??"):
     )
 
 
-def fetch_open_loops():
+def fetch_recent_open_loops(today):
     url = os.environ.get("SUPABASE_URL")
     key = os.environ.get("SUPABASE_ANON_KEY")
     if not url or not key:
         return []
+    two_days_ago = (today - timedelta(days=2)).isoformat()
+    yesterday = (today - timedelta(days=1)).isoformat()
     try:
         res = requests.get(
             f"{url}/rest/v1/open_loops",
-            params={"status": "eq.open", "select": "text,created_at",
-                    "order": "created_at.asc"},
+            params=[
+                ("status", "eq.open"),
+                ("select", "text,created_at,journal_entries!inner(entry_date)"),
+                ("journal_entries.entry_date", f"gte.{two_days_ago}"),
+                ("journal_entries.entry_date", f"lte.{yesterday}"),
+                ("order", "created_at.asc"),
+            ],
             headers={"apikey": key, "Authorization": f"Bearer {key}"},
             timeout=10,
         )
@@ -39,29 +51,38 @@ def fetch_open_loops():
         return []
 
 
-def fetch_yesterday_summary():
+def fetch_recent_summary(today):
     url = os.environ.get("SUPABASE_URL")
     key = os.environ.get("SUPABASE_ANON_KEY")
     if not url or not key:
         return None
+    two_days_ago = (today - timedelta(days=2)).isoformat()
+    yesterday = (today - timedelta(days=1)).isoformat()
     try:
         res = requests.get(
             f"{url}/rest/v1/extractions",
-            params={"select": "summary,journal_entries!inner(entry_date)",
-                    "order": "journal_entries(entry_date).desc", "limit": "1"},
-            headers={"apikey": key, "Authorization": f"Bearer {key}"}, timeout=10)
+            params=[
+                ("select", "summary,journal_entries!inner(entry_date)"),
+                ("journal_entries.entry_date", f"gte.{two_days_ago}"),
+                ("journal_entries.entry_date", f"lte.{yesterday}"),
+            ],
+            headers={"apikey": key, "Authorization": f"Bearer {key}"},
+            timeout=10,
+        )
         res.raise_for_status()
         rows = res.json()
-        return rows[0]["summary"] if rows else None
+        if not rows:
+            return None
+        rows.sort(key=lambda r: r["journal_entries"]["entry_date"], reverse=True)
+        return rows[0]["summary"]
     except Exception as e:
-        print("yesterday fetch failed:", e)
+        print("recent summary fetch failed:", e)
         return None
 
 
-def days_until_monthEnd():
-    today = date.today()
+def days_until_monthEnd(today):
     last_day = calendar.monthrange(today.year, today.month)[1]  # e.g. 31 for Aug, 30 for Sep
-    target = date(today.year, today.month, last_day)
+    target = today.replace(day=last_day)
     return (target - today).days, target
 
 
@@ -82,14 +103,15 @@ def main():
         )
         return
 
-    days_left, target = days_until_monthEnd()
+    today = today_ist()
+    days_left, target = days_until_monthEnd(today)
     target_str = f"{target.strftime('%B')} {target.day}"
 
-    loops = fetch_open_loops()
+    loops = fetch_recent_open_loops(today)
     if loops:
         message = f"Still open: {loops[0]['text']}\nAny movement today? Record it."
-    elif (summary := fetch_yesterday_summary()):
-        message = f"Yesterday: {summary}\nWhat happened today?"
+    elif (summary := fetch_recent_summary(today)):
+        message = f"Recently: {summary}\nWhat happened today?"
     else:
         message = "What did you do today??"
 
