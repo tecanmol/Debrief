@@ -21,7 +21,7 @@ select cron.schedule(
     url := 'https://yuvzhcpxkelwdadohjma.supabase.co/functions/v1/send-reminders',
     headers := jsonb_build_object(
       'Content-Type', 'application/json',
-      'Authorization', 'Bearer sb_publishable_l0FYckb0nq9kn6QNs5Jh6g_EFDj91Gz'
+      'Authorization', 'Bearer <YOUR_PUBLISHABLE_OR_ANON_KEY>'
     ),
     body := '{"mode":"daily"}'::jsonb
   );
@@ -37,7 +37,7 @@ select cron.schedule(
     url := 'https://yuvzhcpxkelwdadohjma.supabase.co/functions/v1/send-reminders',
     headers := jsonb_build_object(
       'Content-Type', 'application/json',
-      'Authorization', 'Bearer sb_publishable_l0FYckb0nq9kn6QNs5Jh6g_EFDj91Gz'
+      'Authorization', 'Bearer <YOUR_PUBLISHABLE_OR_ANON_KEY>'
     ),
     body := '{"mode":"weekly"}'::jsonb
   );

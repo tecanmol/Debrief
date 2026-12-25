@@ -1,0 +1,27 @@
+#!/bin/sh
+# Blocks commits containing likely API keys, tokens, or .env files.
+
+# 1. Block committing .env / secret files directly
+blocked_files=$(git diff --cached --name-only --diff-filter=ACM | grep -E '(^|/)\.env($|\.)|\.(pem|key)$' || true)
+if [ -n "$blocked_files" ]; then
+  echo "BLOCKED: Refusing to commit secret/env file(s):"
+  echo "$blocked_files"
+  exit 1
+fi
+
+# 2. Scan added lines in staged diff for known secret patterns
+added=$(git diff --cached -U0 --diff-filter=ACM | grep -E '^\+[^+]' || true)
+if [ -z "$added" ]; then
+  exit 0
+fi
+
+pattern='sb_publishable_[A-Za-z0-9_-]{10,}|sb_secret_[A-Za-z0-9_-]{10,}|AIza[A-Za-z0-9_-]{20,}|eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}'
+hits=$(printf '%s\n' "$added" | grep -E "$pattern" || true)
+
+if [ -n "$hits" ]; then
+  echo "BLOCKED: Possible secret or API key detected in staged changes."
+  echo "Remove the key, replace it with a placeholder or environment variable, and re-stage."
+  exit 1
+fi
+
+exit 0

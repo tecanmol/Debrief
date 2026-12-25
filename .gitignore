@@ -1,0 +1,18 @@
+# Environment & secrets
+.env
+.env.*
+*.env
+*.local
+*.pem
+*.key
+secrets.*
+
+# Local Supabase temp & backups
+supabase/.temp/
+backup/
+
+# OS / editor / Python
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
