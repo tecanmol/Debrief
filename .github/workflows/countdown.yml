@@ -1,9 +1,7 @@
 name: Month-end countdown notifier
 
 on:
-  schedule:
-    # 15:30 UTC = 9:00 PM IST (UTC+5:30). GitHub Actions cron is always UTC.
-    - cron: '30 15 * * *'
+  # Schedule moved to Supabase pg_cron (supabase/reminders_cron.sql)
   workflow_dispatch:
     inputs:
       test:

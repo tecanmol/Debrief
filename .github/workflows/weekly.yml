@@ -1,7 +1,6 @@
 name: Weekly debrief
 on:
-  schedule:
-    - cron: "30 14 * * 0"   # Sunday 20:00 IST
+  # Schedule moved to Supabase pg_cron (supabase/reminders_cron.sql)
   workflow_dispatch:
 jobs:
   weekly:
