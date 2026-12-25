@@ -322,7 +322,7 @@
       recognition = new SpeechRecognition();
       recognition.continuous = true;
       recognition.interimResults = true;
-      recognition.lang = 'en-US';
+      recognition.lang = 'en-IN';
       recognition.onresult = (e)=>{
         let interim = '', final = '';
         for(let i=e.resultIndex;i<e.results.length;i++){
@@ -330,8 +330,8 @@
           if(e.results[i].isFinal) final += t;
           else interim += t;
         }
-        if(final) baseTranscript += final;
-        transcriptEl.value = (baseTranscript + interim).trim();
+        if(final) baseTranscript = (baseTranscript + ' ' + final).replace(/\s+/g, ' ').trimStart();
+        transcriptEl.value = (baseTranscript + (interim ? ' ' + interim : '')).replace(/\s+/g, ' ').trim();
       };
       recognition.onerror = ()=>{};
       recognition.onend = ()=>{ if(recognizing){ try{ recognition.start(); }catch(e){} } };
@@ -345,7 +345,7 @@
   function stopRecording(){
     if(mediaRecorder && mediaRecorder.state !== 'inactive') mediaRecorder.stop();
     if(stream) stream.getTracks().forEach(t=>t.stop());
-    if(recognition){ recognizing = false; recognition.stop(); }
+    if(recognition){ recognizing = false; try{ recognition.stop(); }catch(e){} }
     if(rafId) cancelAnimationFrame(rafId);
     if(audioCtx) audioCtx.close();
     setIdleUI();
