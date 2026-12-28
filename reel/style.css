@@ -659,3 +659,259 @@ button.attach-btn{
 #clearDateFilterBtn[hidden]{
   display:none;
 }
+
+
+/* ---------- Instagram Reels-inspired camera studio ---------- */
+.ig-overlay{
+  padding:16px;
+  background:rgba(5,6,8,0.92);
+  backdrop-filter:blur(12px);
+}
+.ig-studio{
+  position:relative;
+  width:100%;
+  max-width:410px;
+  aspect-ratio:9/16;
+  max-height:92vh;
+  border-radius:28px;
+  overflow:hidden;
+  background:#000;
+  border:1px solid rgba(255,255,255,0.12);
+  box-shadow:0 30px 90px rgba(0,0,0,0.75);
+}
+.ig-studio #camVideo{
+  position:absolute;
+  inset:0;
+  width:100%;
+  height:100%;
+  object-fit:cover;
+  border:0;
+  border-radius:0;
+}
+.ig-studio::before,
+.ig-studio::after{
+  content:'';
+  position:absolute;
+  left:0;
+  right:0;
+  pointer-events:none;
+  z-index:1;
+}
+.ig-studio::before{
+  top:0;
+  height:110px;
+  background:linear-gradient(rgba(0,0,0,0.62), transparent);
+}
+.ig-studio::after{
+  bottom:0;
+  height:160px;
+  background:linear-gradient(transparent, rgba(0,0,0,0.72));
+}
+
+.ig-top-progress{
+  position:absolute;
+  top:10px;
+  left:12px;
+  right:12px;
+  height:3.5px;
+  border-radius:999px;
+  background:rgba(255,255,255,0.28);
+  overflow:hidden;
+  z-index:3;
+}
+.ig-top-progress-fill{
+  height:100%;
+  width:0%;
+  background:linear-gradient(90deg, var(--amber), var(--coral));
+  transition:width .05s linear;
+}
+
+.ig-topbar{
+  position:absolute;
+  top:24px;
+  left:14px;
+  right:14px;
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  z-index:3;
+}
+.ig-icon-btn{
+  width:42px;
+  height:42px;
+  border-radius:50%;
+  border:1px solid rgba(255,255,255,0.18);
+  background:rgba(0,0,0,0.38);
+  backdrop-filter:blur(10px);
+  color:#fff;
+  display:grid;
+  place-items:center;
+  cursor:pointer;
+  transition:background .15s, transform .1s;
+}
+.ig-icon-btn:hover{
+  background:rgba(0,0,0,0.62);
+}
+.ig-icon-btn:active{
+  transform:scale(0.92);
+}
+.ig-timer{
+  font-family:'IBM Plex Mono', monospace;
+  font-size:12.5px;
+  font-weight:600;
+  color:#fff;
+  background:rgba(0,0,0,0.42);
+  backdrop-filter:blur(10px);
+  border:1px solid rgba(255,255,255,0.14);
+  border-radius:999px;
+  padding:5px 12px;
+  letter-spacing:0.03em;
+}
+.ig-timer.live{
+  background:rgba(224,122,95,0.9);
+  border-color:transparent;
+}
+
+.ig-rail{
+  position:absolute;
+  left:14px;
+  top:50%;
+  transform:translateY(-50%);
+  display:flex;
+  flex-direction:column;
+  gap:8px;
+  z-index:3;
+}
+.ig-rail button{
+  width:42px;
+  height:42px;
+  border-radius:50%;
+  border:1px solid rgba(255,255,255,0.18);
+  background:rgba(0,0,0,0.38);
+  backdrop-filter:blur(10px);
+  color:rgba(255,255,255,0.85);
+  font-family:'IBM Plex Mono', monospace;
+  font-size:11.5px;
+  font-weight:600;
+  cursor:pointer;
+  transition:background .15s, color .15s, transform .12s, border-color .15s;
+}
+.ig-rail button:hover{
+  background:rgba(0,0,0,0.62);
+}
+.ig-rail button.active{
+  background:var(--amber);
+  color:#1a1405;
+  border-color:transparent;
+  transform:scale(1.06);
+}
+
+.ig-status{
+  position:absolute;
+  left:18px;
+  right:18px;
+  bottom:122px;
+  text-align:center;
+  font-size:12.5px;
+  color:#fff;
+  margin:0;
+  z-index:3;
+  text-shadow:0 1px 6px rgba(0,0,0,0.8);
+}
+.ig-status:empty{
+  display:none;
+}
+.ig-status.bad{
+  color:#ff9e8a;
+}
+
+.ig-bottom{
+  position:absolute;
+  left:0;
+  right:0;
+  bottom:24px;
+  display:grid;
+  grid-template-columns:1fr auto 1fr;
+  align-items:center;
+  padding:0 24px;
+  z-index:3;
+}
+.ig-gallery-btn{
+  justify-self:start;
+  border-radius:12px;
+}
+.ig-bottom-spacer{
+  justify-self:end;
+  width:42px;
+}
+
+.ig-shutter{
+  position:relative;
+  width:84px;
+  height:84px;
+  padding:0;
+  border:0;
+  background:transparent;
+  cursor:pointer;
+  display:grid;
+  place-items:center;
+}
+.ig-shutter:disabled{
+  opacity:0.45;
+  cursor:not-allowed;
+}
+.ig-ring{
+  position:absolute;
+  inset:0;
+  width:100%;
+  height:100%;
+  transform:rotate(-90deg);
+}
+.ig-ring-bg{
+  fill:none;
+  stroke:rgba(255,255,255,0.88);
+  stroke-width:4.5;
+}
+.ig-ring-fg{
+  fill:none;
+  stroke:var(--coral);
+  stroke-width:5;
+  stroke-linecap:round;
+  stroke-dasharray:251.33;
+  stroke-dashoffset:251.33;
+  transition:stroke-dashoffset .05s linear;
+}
+.ig-shutter-dot{
+  width:62px;
+  height:62px;
+  border-radius:50%;
+  background:linear-gradient(135deg, var(--coral), #f59e42);
+  transition:border-radius .18s ease, width .18s ease, height .18s ease, transform .1s ease;
+}
+.ig-shutter:active .ig-shutter-dot{
+  transform:scale(0.93);
+}
+.ig-shutter.recording .ig-shutter-dot{
+  width:28px;
+  height:28px;
+  border-radius:7px;
+  background:var(--coral);
+}
+
+@media (max-width:600px){
+  .ig-overlay{
+    padding:0;
+  }
+  .ig-studio{
+    max-width:none;
+    max-height:none;
+    width:100vw;
+    height:100dvh;
+    aspect-ratio:auto;
+    border-radius:0;
+    border:0;
+  }
+  .ig-bottom{
+    bottom:calc(24px + env(safe-area-inset-bottom));
+  }
+}

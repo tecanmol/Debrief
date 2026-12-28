@@ -410,16 +410,21 @@
   fileInput.addEventListener('change', () => { setSelected(fileInput.files[0]); fileInput.value = ''; });
   clearFileBtn.addEventListener('click', () => setSelected(null));
 
-  // Desktop live webcam recorder with selectable auto-stop duration (1s / 3s / 5s / 10s)
+  // Instagram Reels-inspired camera studio with selectable auto-stop duration (1s / 3s / 5s / 10s)
   const recordClipBtn = document.getElementById('recordClipBtn');
   const camOverlay = document.getElementById('camOverlay');
   const camVideo = document.getElementById('camVideo');
   const camTimer = document.getElementById('camTimer');
   const camProgressFill = document.getElementById('camProgressFill');
+  const camRingFill = document.getElementById('camRingFill');
   const camStatus = document.getElementById('camStatus');
   const camCancelBtn = document.getElementById('camCancelBtn');
+  const camFlipBtn = document.getElementById('camFlipBtn');
+  const camGalleryBtn = document.getElementById('camGalleryBtn');
   const camRecordBtn = document.getElementById('camRecordBtn');
+  const RING_CIRC = 2 * Math.PI * 40; // ~251.33
   let targetDurationSec = 3;
+  let camFacing = 'user';
   let camStream = null;
   let camRecorder = null;
   let camChunks = [];
@@ -433,12 +438,21 @@
     document.querySelectorAll('#durationPills button, #modalDurationPills button').forEach(btn => {
       btn.classList.toggle('active', Number(btn.dataset.sec) === sec);
     });
-    camTimer.textContent = `0.0s / ${sec}s`;
+    camTimer.textContent = `${sec}s`;
   }
 
   document.querySelectorAll('#durationPills button, #modalDurationPills button').forEach(btn => {
     btn.addEventListener('click', () => setTargetDuration(Number(btn.dataset.sec)));
   });
+
+  function resetProgressUI() {
+    camTimer.textContent = `${targetDurationSec}s`;
+    camTimer.classList.remove('live');
+    if (camProgressFill) camProgressFill.style.width = '0%';
+    if (camRingFill) camRingFill.style.strokeDashoffset = String(RING_CIRC);
+    camRecordBtn.classList.remove('recording');
+    camRecordBtn.setAttribute('aria-label', 'Start recording');
+  }
 
   function closeCamModal() {
     if (camAutoStopId) { clearTimeout(camAutoStopId); camAutoStopId = null; }
@@ -450,38 +464,55 @@
     if (camTimerId) { clearInterval(camTimerId); camTimerId = null; }
     if (camStream) { camStream.getTracks().forEach(t => t.stop()); camStream = null; }
     camVideo.srcObject = null;
-    camTimer.textContent = `0.0s / ${targetDurationSec}s`;
-    camTimer.classList.remove('live');
-    if (camProgressFill) camProgressFill.style.width = '0%';
-    camRecordBtn.textContent = `Record ${targetDurationSec}s`;
-    camRecordBtn.classList.remove('recording');
+    resetProgressUI();
     camRecordBtn.disabled = false;
     camOverlay.classList.remove('open');
     camOverlay.setAttribute('aria-hidden', 'true');
   }
 
-  recordClipBtn.addEventListener('click', async () => {
-    const isMobile = window.matchMedia('(max-width: 720px), (pointer: coarse)').matches;
-    if (isMobile || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-      cameraInput.click();
-      return;
+  async function startCameraStream() {
+    if (camStream) {
+      camStream.getTracks().forEach(t => t.stop());
+      camStream = null;
     }
     camStatus.textContent = '';
-    camStatus.className = 'modal-status';
-    camTimer.textContent = `0.0s / ${targetDurationSec}s`;
-    camRecordBtn.textContent = `Record ${targetDurationSec}s`;
-    if (camProgressFill) camProgressFill.style.width = '0%';
-    camOverlay.classList.add('open');
-    camOverlay.setAttribute('aria-hidden', 'false');
+    camStatus.className = 'ig-status';
     camRecordBtn.disabled = true;
     try {
-      camStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+      camStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: camFacing },
+        audio: true,
+      });
       camVideo.srcObject = camStream;
       camRecordBtn.disabled = false;
     } catch (e) {
-      camStatus.textContent = 'Camera/mic access denied — use Gallery / Files instead.';
-      camStatus.className = 'modal-status bad';
+      camStatus.textContent = 'Camera/mic access denied — tap Gallery instead.';
+      camStatus.className = 'ig-status bad';
     }
+  }
+
+  recordClipBtn.addEventListener('click', async () => {
+    const isMobile = window.matchMedia('(max-width: 720px), (pointer: coarse)').matches;
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      cameraInput.click();
+      return;
+    }
+    camFacing = isMobile ? 'environment' : 'user';
+    resetProgressUI();
+    camOverlay.classList.add('open');
+    camOverlay.setAttribute('aria-hidden', 'false');
+    await startCameraStream();
+  });
+
+  camFlipBtn?.addEventListener('click', async () => {
+    if (camRecorder && camRecorder.state === 'recording') return;
+    camFacing = camFacing === 'user' ? 'environment' : 'user';
+    await startCameraStream();
+  });
+
+  camGalleryBtn?.addEventListener('click', () => {
+    closeCamModal();
+    fileInput.click();
   });
 
   camRecordBtn.addEventListener('click', () => {
@@ -513,23 +544,16 @@
     camTimer.classList.add('live');
     camTimerId = setInterval(() => {
       const elapsed = Math.min(limitMs, Date.now() - camStartedAt);
+      const frac = elapsed / limitMs;
       camTimer.textContent = `${(elapsed / 1000).toFixed(1)}s / ${targetDurationSec}s`;
-      if (camProgressFill) camProgressFill.style.width = `${(elapsed / limitMs) * 100}%`;
+      if (camProgressFill) camProgressFill.style.width = `${frac * 100}%`;
+      if (camRingFill) camRingFill.style.strokeDashoffset = String(RING_CIRC * (1 - frac));
     }, 50);
     camAutoStopId = setTimeout(() => {
       if (camRecorder && camRecorder.state === 'recording') camRecorder.stop();
     }, limitMs);
-    camRecordBtn.textContent = 'Stop';
     camRecordBtn.classList.add('recording');
-  });
-
-  // Update button label if user switches duration while modal is open
-  document.querySelectorAll('#modalDurationPills button').forEach(btn => {
-    btn.addEventListener('click', () => {
-      if (!camRecorder || camRecorder.state !== 'recording') {
-        camRecordBtn.textContent = `Record ${targetDurationSec}s`;
-      }
-    });
+    camRecordBtn.setAttribute('aria-label', 'Stop recording');
   });
 
   camCancelBtn.addEventListener('click', closeCamModal);
