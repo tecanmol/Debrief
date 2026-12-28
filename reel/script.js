@@ -32,6 +32,10 @@
   const clipCounter = document.getElementById('clipCounter');
   const clipsList = document.getElementById('clipsList');
   const clipsHeading = document.getElementById('clipsHeading');
+  const heroStats = document.getElementById('heroStats');
+  const filterDateFrom = document.getElementById('filterDateFrom');
+  const filterDateTo = document.getElementById('filterDateTo');
+  const clearDateFilterBtn = document.getElementById('clearDateFilterBtn');
 
   const clipDateInput = document.getElementById('clipDateInput');
   const clipCaptionInput = document.getElementById('clipCaptionInput');
@@ -154,19 +158,44 @@
     const now = new Date();
     const yearPrefix = String(now.getFullYear());
     const monthPrefix = `${yearPrefix}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const fromVal = filterDateFrom ? filterDateFrom.value : '';
+    const toVal = filterDateTo ? filterDateTo.value : '';
+
+    if (clearDateFilterBtn) clearDateFilterBtn.hidden = !(fromVal || toVal);
 
     playlist = allClips.filter(c => {
+      if (activeRange === 'custom') {
+        if (fromVal && c.clip_date < fromVal) return false;
+        if (toVal && c.clip_date > toVal) return false;
+        return true;
+      }
       if (activeRange === 'year') return c.clip_date.startsWith(yearPrefix);
       if (activeRange === 'month') return c.clip_date.startsWith(monthPrefix);
       return true;
     });
 
-    clipsHeading.textContent =
-      activeRange === 'year' ? `${yearPrefix} movie` :
-      activeRange === 'month' ? now.toLocaleDateString(undefined, { month: 'long', year: 'numeric' }) :
-      'All moments';
+    if (activeRange === 'custom') {
+      if (fromVal && toVal) clipsHeading.textContent = `${fromVal} → ${toVal}`;
+      else if (fromVal) clipsHeading.textContent = `From ${fromVal}`;
+      else if (toVal) clipsHeading.textContent = `Until ${toVal}`;
+      else clipsHeading.textContent = 'All moments';
+    } else {
+      clipsHeading.textContent =
+        activeRange === 'year' ? `${yearPrefix} movie` :
+        activeRange === 'month' ? now.toLocaleDateString(undefined, { month: 'long', year: 'numeric' }) :
+        'All moments';
+    }
 
     currentIndex = 0;
+    if (heroStats) {
+      const totalSec = playlist.reduce((sum, c) => sum + (Number(c.duration_sec) || 0), 0);
+      const mins = Math.floor(totalSec / 60);
+      const secs = Math.round(totalSec % 60);
+      const durText = mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;
+      heroStats.textContent = playlist.length
+        ? `${playlist.length} clip${playlist.length === 1 ? '' : 's'} · ${durText} total runtime`
+        : 'Short daily clips that grow into a full movie.';
+    }
     renderClipsList();
     updateStageEmpty();
     if (playlist.length) {
@@ -195,7 +224,10 @@
       const meta = [dur, sizeMb].filter(Boolean).join(' · ');
       return `<div class="clip-item${idx === currentIndex ? ' playing' : ''}" data-idx="${idx}">
         <div>
-          <div class="clip-item-date">${c.clip_date}</div>
+          <div class="clip-item-top">
+            <span class="clip-idx">#${String(idx + 1).padStart(2, '0')}</span>
+            <span class="clip-item-date">${c.clip_date}</span>
+          </div>
           ${c.caption ? `<div class="clip-item-cap">${escapeHtml(c.caption)}</div>` : ''}
           ${meta ? `<div class="clip-item-meta">${meta}</div>` : ''}
         </div>
@@ -337,7 +369,27 @@
     if (!btn) return;
     document.querySelectorAll('#rangeFilters button').forEach(b => b.classList.toggle('active', b === btn));
     activeRange = btn.dataset.range;
+    if (filterDateFrom) filterDateFrom.value = '';
+    if (filterDateTo) filterDateTo.value = '';
     applyFilter();
+  });
+
+  function onCustomDateChange() {
+    if (!filterDateFrom.value && !filterDateTo.value) {
+      activeRange = 'all';
+      document.querySelectorAll('#rangeFilters button').forEach(b => b.classList.toggle('active', b.dataset.range === 'all'));
+    } else {
+      activeRange = 'custom';
+      document.querySelectorAll('#rangeFilters button').forEach(b => b.classList.remove('active'));
+    }
+    applyFilter();
+  }
+  filterDateFrom?.addEventListener('change', onCustomDateChange);
+  filterDateTo?.addEventListener('change', onCustomDateChange);
+  clearDateFilterBtn?.addEventListener('click', () => {
+    filterDateFrom.value = '';
+    filterDateTo.value = '';
+    onCustomDateChange();
   });
 
   // ---------- Direct-to-R2 Upload ----------
@@ -358,21 +410,38 @@
   fileInput.addEventListener('change', () => { setSelected(fileInput.files[0]); fileInput.value = ''; });
   clearFileBtn.addEventListener('click', () => setSelected(null));
 
-  // Desktop live webcam recorder
+  // Desktop live webcam recorder with selectable auto-stop duration (1s / 3s / 5s / 10s)
   const recordClipBtn = document.getElementById('recordClipBtn');
   const camOverlay = document.getElementById('camOverlay');
   const camVideo = document.getElementById('camVideo');
   const camTimer = document.getElementById('camTimer');
+  const camProgressFill = document.getElementById('camProgressFill');
   const camStatus = document.getElementById('camStatus');
   const camCancelBtn = document.getElementById('camCancelBtn');
   const camRecordBtn = document.getElementById('camRecordBtn');
+  let targetDurationSec = 3;
   let camStream = null;
   let camRecorder = null;
   let camChunks = [];
   let camTimerId = null;
+  let camAutoStopId = null;
   let camStartedAt = 0;
 
+  function setTargetDuration(sec) {
+    if (camRecorder && camRecorder.state === 'recording') return;
+    targetDurationSec = sec;
+    document.querySelectorAll('#durationPills button, #modalDurationPills button').forEach(btn => {
+      btn.classList.toggle('active', Number(btn.dataset.sec) === sec);
+    });
+    camTimer.textContent = `0.0s / ${sec}s`;
+  }
+
+  document.querySelectorAll('#durationPills button, #modalDurationPills button').forEach(btn => {
+    btn.addEventListener('click', () => setTargetDuration(Number(btn.dataset.sec)));
+  });
+
   function closeCamModal() {
+    if (camAutoStopId) { clearTimeout(camAutoStopId); camAutoStopId = null; }
     if (camRecorder && camRecorder.state !== 'inactive') {
       camRecorder.onstop = null;
       camRecorder.stop();
@@ -381,9 +450,10 @@
     if (camTimerId) { clearInterval(camTimerId); camTimerId = null; }
     if (camStream) { camStream.getTracks().forEach(t => t.stop()); camStream = null; }
     camVideo.srcObject = null;
-    camTimer.textContent = '0:00';
+    camTimer.textContent = `0.0s / ${targetDurationSec}s`;
     camTimer.classList.remove('live');
-    camRecordBtn.textContent = 'Start recording';
+    if (camProgressFill) camProgressFill.style.width = '0%';
+    camRecordBtn.textContent = `Record ${targetDurationSec}s`;
     camRecordBtn.classList.remove('recording');
     camRecordBtn.disabled = false;
     camOverlay.classList.remove('open');
@@ -398,6 +468,9 @@
     }
     camStatus.textContent = '';
     camStatus.className = 'modal-status';
+    camTimer.textContent = `0.0s / ${targetDurationSec}s`;
+    camRecordBtn.textContent = `Record ${targetDurationSec}s`;
+    if (camProgressFill) camProgressFill.style.width = '0%';
     camOverlay.classList.add('open');
     camOverlay.setAttribute('aria-hidden', 'false');
     camRecordBtn.disabled = true;
@@ -417,6 +490,7 @@
       return;
     }
     if (!camStream) return;
+    const limitMs = targetDurationSec * 1000;
     camChunks = [];
     const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9,opus')
       ? 'video/webm;codecs=vp9,opus'
@@ -426,6 +500,7 @@
     camRecorder = mimeType ? new MediaRecorder(camStream, { mimeType }) : new MediaRecorder(camStream);
     camRecorder.ondataavailable = e => { if (e.data.size > 0) camChunks.push(e.data); };
     camRecorder.onstop = () => {
+      if (camAutoStopId) { clearTimeout(camAutoStopId); camAutoStopId = null; }
       const type = camRecorder?.mimeType?.split(';')[0] || 'video/webm';
       const ext = type.includes('mp4') ? 'mp4' : 'webm';
       const blob = new Blob(camChunks, { type });
@@ -437,11 +512,24 @@
     camStartedAt = Date.now();
     camTimer.classList.add('live');
     camTimerId = setInterval(() => {
-      const secs = Math.floor((Date.now() - camStartedAt) / 1000);
-      camTimer.textContent = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
-    }, 250);
+      const elapsed = Math.min(limitMs, Date.now() - camStartedAt);
+      camTimer.textContent = `${(elapsed / 1000).toFixed(1)}s / ${targetDurationSec}s`;
+      if (camProgressFill) camProgressFill.style.width = `${(elapsed / limitMs) * 100}%`;
+    }, 50);
+    camAutoStopId = setTimeout(() => {
+      if (camRecorder && camRecorder.state === 'recording') camRecorder.stop();
+    }, limitMs);
     camRecordBtn.textContent = 'Stop';
     camRecordBtn.classList.add('recording');
+  });
+
+  // Update button label if user switches duration while modal is open
+  document.querySelectorAll('#modalDurationPills button').forEach(btn => {
+    btn.addEventListener('click', () => {
+      if (!camRecorder || camRecorder.state !== 'recording') {
+        camRecordBtn.textContent = `Record ${targetDurationSec}s`;
+      }
+    });
   });
 
   camCancelBtn.addEventListener('click', closeCamModal);

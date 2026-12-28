@@ -2437,3 +2437,45 @@ header#appHeader{
   aspect-ratio:4/3;
   object-fit:cover;
 }
+
+
+/* ---------- Header link to standalone Reel app ---------- */
+.header-right{
+  display:flex;
+  align-items:center;
+  gap:8px;
+}
+.reel-nav-btn{
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+  height:38px;
+  padding:0 12px;
+  border-radius:10px;
+  border:1px solid var(--border);
+  background:rgba(255,255,255,0.03);
+  color:var(--text-2);
+  text-decoration:none;
+  font-family:'IBM Plex Mono', monospace;
+  font-size:12px;
+  transition:border-color .15s, color .15s, background .15s;
+}
+.reel-nav-btn .material-symbols-outlined{
+  font-size:17px;
+  color:var(--amber);
+}
+.reel-nav-btn:hover{
+  color:var(--text);
+  border-color:rgba(245,197,66,0.45);
+  background:rgba(245,197,66,0.08);
+}
+@media (max-width:720px){
+  .reel-nav-btn{
+    width:38px;
+    padding:0;
+    justify-content:center;
+  }
+  .reel-nav-btn span:not(.material-symbols-outlined){
+    display:none;
+  }
+}

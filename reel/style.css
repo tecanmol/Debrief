@@ -462,3 +462,200 @@ button.attach-btn{
   background:var(--coral);
   color:#fff;
 }
+
+
+/* ---------- Reel v3 UI polish + duration pills ---------- */
+.header-left{
+  display:flex;
+  align-items:center;
+  gap:14px;
+}
+.back-link{
+  display:inline-flex;
+  align-items:center;
+  gap:4px;
+  font-family:'IBM Plex Mono', monospace;
+  font-size:12px;
+  color:var(--text-2);
+  text-decoration:none;
+  padding:6px 10px;
+  border-radius:10px;
+  border:1px solid var(--border);
+  background:rgba(255,255,255,0.03);
+  transition:border-color .15s, color .15s;
+}
+.back-link .material-symbols-outlined{font-size:16px;}
+.back-link:hover{
+  color:var(--text);
+  border-color:rgba(255,255,255,0.18);
+}
+
+.hero{
+  margin-bottom:2px;
+}
+.hero .eyebrow{
+  margin:0 0 8px;
+}
+.hero h1{
+  font-family:'Fraunces', Georgia, serif;
+  font-size:38px;
+  font-weight:600;
+  line-height:1.1;
+  letter-spacing:-0.02em;
+  margin:0 0 8px;
+}
+.hero-stats{
+  font-family:'IBM Plex Mono', monospace;
+  font-size:12.5px;
+  color:var(--muted);
+  margin:0;
+}
+
+.player-card{
+  padding:16px;
+  box-shadow:0 24px 60px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.06);
+}
+.stage{
+  border:1px solid rgba(255,255,255,0.06);
+}
+
+.upload-head{
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  gap:12px;
+  flex-wrap:wrap;
+}
+.upload-head .eyebrow{
+  margin:0;
+}
+.dur-pills,
+.cam-dur-bar{
+  display:inline-flex;
+  align-items:center;
+  gap:4px;
+  padding:3px;
+  background:rgba(0,0,0,0.28);
+  border:1px solid var(--border);
+  border-radius:999px;
+}
+.cam-dur-bar{
+  margin-bottom:12px;
+}
+.dur-label{
+  font-family:'IBM Plex Mono', monospace;
+  font-size:10.5px;
+  text-transform:uppercase;
+  letter-spacing:0.08em;
+  color:var(--muted);
+  padding:0 6px 0 10px;
+}
+.dur-pills button,
+.cam-dur-bar button{
+  font-family:'IBM Plex Mono', monospace;
+  font-size:12px;
+  padding:5px 11px;
+  border:0;
+  border-radius:999px;
+  background:transparent;
+  color:var(--text-2);
+  cursor:pointer;
+  transition:background .15s, color .15s;
+}
+.dur-pills button:hover,
+.cam-dur-bar button:hover{
+  color:var(--text);
+}
+.dur-pills button.active,
+.cam-dur-bar button.active{
+  background:var(--amber);
+  color:#1a1405;
+  font-weight:600;
+}
+
+.primary-attach{
+  border-style:solid;
+  border-color:rgba(245,197,66,0.42);
+  background:rgba(245,197,66,0.08);
+}
+.primary-attach:hover{
+  background:rgba(245,197,66,0.16);
+}
+
+.cam-frame{
+  position:relative;
+  border-radius:12px;
+  overflow:hidden;
+  border:1px solid var(--border);
+  background:#000;
+}
+.cam-frame #camVideo{
+  display:block;
+  border:0;
+  border-radius:0;
+}
+.cam-progress{
+  position:absolute;
+  left:0;
+  right:0;
+  bottom:0;
+  height:5px;
+  background:rgba(255,255,255,0.16);
+}
+.cam-progress-fill{
+  height:100%;
+  width:0%;
+  background:var(--coral);
+  transition:width .05s linear;
+}
+
+.clip-item-top{
+  display:flex;
+  align-items:center;
+  gap:8px;
+}
+.clip-idx{
+  font-family:'IBM Plex Mono', monospace;
+  font-size:10.5px;
+  color:var(--muted);
+  background:rgba(255,255,255,0.05);
+  border-radius:6px;
+  padding:1px 6px;
+}
+.clip-item.playing{
+  background:linear-gradient(180deg, rgba(245,197,66,0.09), rgba(245,197,66,0.02));
+}
+
+@media (max-width:600px){
+  .hero h1{font-size:30px;}
+  .back-link span:not(.material-symbols-outlined){display:none;}
+  .back-link{padding:6px 8px;}
+}
+
+
+/* Date range filter row */
+.date-range-row{
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:10px;
+  margin-bottom:14px;
+}
+.date-field{
+  display:inline-flex;
+  align-items:center;
+  gap:8px;
+  font-family:'IBM Plex Mono', monospace;
+  font-size:11.5px;
+  color:var(--muted);
+  text-transform:uppercase;
+  letter-spacing:0.06em;
+}
+.date-field input[type="date"]{
+  padding:7px 12px;
+  font-size:12.5px;
+  border-radius:10px;
+}
+#clearDateFilterBtn[hidden]{
+  display:none;
+}
