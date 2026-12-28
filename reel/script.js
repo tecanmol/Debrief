@@ -1,6 +1,7 @@
 (function () {
   const CONFIG_KEY = 'reel-supabase-config';
   const DEBRIEF_CONFIG_KEY = 'debrief-supabase-config';
+  const RING_CIRC = 2 * Math.PI * 40;
 
   let sb = null;
   let allClips = [];
@@ -10,46 +11,75 @@
   let activeRange = 'all';
   let isPlaying = false;
   let isMuted = false;
-  let selectedFile = null;
+  let mode = 'watch'; // 'watch' | 'camera' | 'review'
 
-  // Double-buffered video elements for seamless transitions
+  // Camera state
+  let targetDurationSec = 3;
+  let camFacing = 'user';
+  let camStream = null;
+  let camRecorder = null;
+  let camChunks = [];
+  let camTimerId = null;
+  let camAutoStopId = null;
+  let camStartedAt = 0;
+  let pendingFile = null;
+  let reviewObjectUrl = null;
+
+  const studio = document.getElementById('studio');
   const vidA = document.getElementById('vidA');
   const vidB = document.getElementById('vidB');
   let activeVid = vidA;
   let standbyVid = vidB;
 
   const stageEmpty = document.getElementById('stageEmpty');
+  const emptySub = document.getElementById('emptySub');
+  const emptyConnectBtn = document.getElementById('emptyConnectBtn');
   const stageOverlay = document.getElementById('stageOverlay');
   const stageDate = document.getElementById('stageDate');
   const stageCaption = document.getElementById('stageCaption');
-  const reelProgressFill = document.getElementById('reelProgressFill');
-  const playBtn = document.getElementById('playBtn');
-  const playIcon = document.getElementById('playIcon');
-  const prevBtn = document.getElementById('prevBtn');
-  const nextBtn = document.getElementById('nextBtn');
+  const reelSegments = document.getElementById('reelSegments');
+  const recTopBar = document.getElementById('recTopBar');
+  const camProgressFill = document.getElementById('camProgressFill');
+  const camRingFill = document.getElementById('camRingFill');
+  const playFlash = document.getElementById('playFlash');
+  const playFlashIcon = document.getElementById('playFlashIcon');
+  const clipCounter = document.getElementById('clipCounter');
+
+  const backLink = document.getElementById('backLink');
+  const camCloseBtn = document.getElementById('camCloseBtn');
   const muteBtn = document.getElementById('muteBtn');
   const muteIcon = document.getElementById('muteIcon');
-  const clipCounter = document.getElementById('clipCounter');
-  const clipsList = document.getElementById('clipsList');
+  const camFlipBtn = document.getElementById('camFlipBtn');
+  const settingsBtn = document.getElementById('settingsBtn');
+  const camTimer = document.getElementById('camTimer');
+  const camStatus = document.getElementById('camStatus');
+  const camVideo = document.getElementById('camVideo');
+
+  const galleryBtn = document.getElementById('galleryBtn');
+  const shutterBtn = document.getElementById('shutterBtn');
+  const drawerBtn = document.getElementById('drawerBtn');
+  const fileInput = document.getElementById('fileInput');
+  const cameraInput = document.getElementById('cameraInput');
+
+  const reviewVideo = document.getElementById('reviewVideo');
+  const clipDateInput = document.getElementById('clipDateInput');
+  const clipCaptionInput = document.getElementById('clipCaptionInput');
+  const uploadProgress = document.getElementById('uploadProgress');
+  const uploadProgressFill = document.getElementById('uploadProgressFill');
+  const uploadStatus = document.getElementById('uploadStatus');
+  const retakeBtn = document.getElementById('retakeBtn');
+  const uploadBtn = document.getElementById('uploadBtn');
+
+  const drawer = document.getElementById('drawer');
+  const drawerBackdrop = document.getElementById('drawerBackdrop');
+  const drawerCloseBtn = document.getElementById('drawerCloseBtn');
   const clipsHeading = document.getElementById('clipsHeading');
   const heroStats = document.getElementById('heroStats');
+  const clipsList = document.getElementById('clipsList');
   const filterDateFrom = document.getElementById('filterDateFrom');
   const filterDateTo = document.getElementById('filterDateTo');
   const clearDateFilterBtn = document.getElementById('clearDateFilterBtn');
 
-  const clipDateInput = document.getElementById('clipDateInput');
-  const clipCaptionInput = document.getElementById('clipCaptionInput');
-  const cameraInput = document.getElementById('cameraInput');
-  const fileInput = document.getElementById('fileInput');
-  const selectedFileEl = document.getElementById('selectedFile');
-  const selectedFileName = document.getElementById('selectedFileName');
-  const clearFileBtn = document.getElementById('clearFileBtn');
-  const uploadProgress = document.getElementById('uploadProgress');
-  const uploadProgressFill = document.getElementById('uploadProgressFill');
-  const uploadStatus = document.getElementById('uploadStatus');
-  const uploadBtn = document.getElementById('uploadBtn');
-
-  const connectBanner = document.getElementById('connectBanner');
   const overlay = document.getElementById('overlay');
   const sbUrlInput = document.getElementById('sbUrl');
   const sbKeyInput = document.getElementById('sbKey');
@@ -57,27 +87,85 @@
 
   clipDateInput.value = new Date().toLocaleDateString('en-CA');
 
-  // ---------- Config modal ----------
+  // ---------- Unified mode switching ----------
+  function setMode(next) {
+    mode = next;
+    studio.dataset.mode = next;
+    const inWatch = next === 'watch';
+    const inCam = next === 'camera';
+    const inReview = next === 'review';
+
+    backLink.hidden = !inWatch;
+    camCloseBtn.hidden = inWatch;
+    muteBtn.hidden = !inWatch;
+    settingsBtn.hidden = !inWatch;
+    camFlipBtn.hidden = !inCam;
+    camTimer.hidden = !inCam;
+    recTopBar.hidden = !inCam;
+
+    if (!inWatch) {
+      activeVid.pause();
+      isPlaying = false;
+    }
+    if (!inCam) stopCamera();
+    if (!inReview && reviewObjectUrl) {
+      reviewVideo.pause();
+      reviewVideo.removeAttribute('src');
+      URL.revokeObjectURL(reviewObjectUrl);
+      reviewObjectUrl = null;
+    }
+  }
+
+  function flashPlayIcon(icon) {
+    playFlashIcon.textContent = icon;
+    playFlash.classList.add('show');
+    setTimeout(() => playFlash.classList.remove('show'), 380);
+  }
+
+  // ---------- Drawer ----------
+  function openDrawer() {
+    drawer.classList.add('open');
+    drawer.setAttribute('aria-hidden', 'false');
+    drawerBackdrop.hidden = false;
+  }
+  function closeDrawer() {
+    drawer.classList.remove('open');
+    drawer.setAttribute('aria-hidden', 'true');
+    drawerBackdrop.hidden = true;
+  }
+  drawerBtn.addEventListener('click', openDrawer);
+  drawerCloseBtn.addEventListener('click', closeDrawer);
+  drawerBackdrop.addEventListener('click', closeDrawer);
+
+  // ---------- Config ----------
   function openModal() {
     overlay.classList.add('open');
     modalStatus.textContent = '';
     modalStatus.className = 'modal-status';
   }
-  function closeModal() {
-    overlay.classList.remove('open');
-  }
-  document.getElementById('settingsBtn').addEventListener('click', openModal);
-  document.getElementById('connectBannerBtn').addEventListener('click', openModal);
+  function closeModal() { overlay.classList.remove('open'); }
+  settingsBtn.addEventListener('click', openModal);
+  emptyConnectBtn.addEventListener('click', openModal);
   document.getElementById('closeModal').addEventListener('click', closeModal);
   overlay.addEventListener('click', e => { if (e.target === overlay) closeModal(); });
 
   function initClient(url, key) {
-    try {
-      sb = window.supabase.createClient(url, key);
-      return true;
-    } catch {
-      return false;
+    try { sb = window.supabase.createClient(url, key); return true; }
+    catch { return false; }
+  }
+
+  function updateEmptyState() {
+    if (!sb) {
+      stageEmpty.hidden = false;
+      emptySub.textContent = 'Connect your Supabase project to record and watch your daily movie.';
+      emptyConnectBtn.hidden = false;
+      return;
     }
+    emptyConnectBtn.hidden = true;
+    stageEmpty.hidden = playlist.length > 0;
+    emptySub.textContent = allClips.length
+      ? 'No clips match this date range.'
+      : 'Tap the amber button below to capture your first moment.';
   }
 
   function loadConfig() {
@@ -93,7 +181,7 @@
         }
       }
     } catch {}
-    connectBanner.hidden = !!sb;
+    updateEmptyState();
   }
 
   document.getElementById('saveConfig').addEventListener('click', async () => {
@@ -111,19 +199,19 @@
     }
     const { error } = await sb.from('daily_clips').select('id').limit(1);
     if (error) {
-      modalStatus.textContent = 'Connected, but query failed: ' + error.message;
+      modalStatus.textContent = 'Query failed: ' + error.message;
       modalStatus.className = 'modal-status bad';
       return;
     }
     localStorage.setItem(CONFIG_KEY, JSON.stringify({ url, key }));
     modalStatus.textContent = 'Connected.';
     modalStatus.className = 'modal-status ok';
-    connectBanner.hidden = true;
+    updateEmptyState();
     loadClips();
-    setTimeout(closeModal, 600);
+    setTimeout(closeModal, 500);
   });
 
-  // ---------- Load & sign clips from R2 ----------
+  // ---------- Load & sign clips ----------
   async function loadClips() {
     if (!sb) return;
     const { data, error } = await sb
@@ -131,26 +219,20 @@
       .select('*')
       .order('clip_date', { ascending: true })
       .order('created_at', { ascending: true });
-
-    if (error) {
-      console.error('Failed to load clips:', error);
-      clipsList.innerHTML = `<p style="color:var(--coral)">Could not load clips: ${escapeHtml(error.message)}</p>`;
-      return;
-    }
+    if (error) { console.error('Failed to load clips:', error); return; }
 
     allClips = data || [];
-    const s3Keys = allClips
+    const keys = allClips
       .filter(c => c.storage_provider === 'r2' || c.storage_provider === 'b2')
       .map(c => c.storage_key);
     signedUrls = {};
-    if (s3Keys.length) {
+    if (keys.length) {
       const { data: signed, error: signErr } = await sb.functions.invoke('reel-r2', {
-        body: { action: 'sign-read', keys: s3Keys },
+        body: { action: 'sign-read', keys },
       });
-      if (signErr) console.error('Storage signing failed:', signErr);
+      if (signErr) console.error('Signing failed:', signErr);
       else signedUrls = signed?.urls || {};
     }
-
     applyFilter();
   }
 
@@ -158,10 +240,10 @@
     const now = new Date();
     const yearPrefix = String(now.getFullYear());
     const monthPrefix = `${yearPrefix}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-    const fromVal = filterDateFrom ? filterDateFrom.value : '';
-    const toVal = filterDateTo ? filterDateTo.value : '';
+    const fromVal = filterDateFrom.value;
+    const toVal = filterDateTo.value;
 
-    if (clearDateFilterBtn) clearDateFilterBtn.hidden = !(fromVal || toVal);
+    clearDateFilterBtn.hidden = !(fromVal || toVal);
 
     playlist = allClips.filter(c => {
       if (activeRange === 'custom') {
@@ -186,86 +268,87 @@
         'All moments';
     }
 
+    const totalSec = playlist.reduce((s, c) => s + (Number(c.duration_sec) || 0), 0);
+    const mins = Math.floor(totalSec / 60);
+    const secs = Math.round(totalSec % 60);
+    heroStats.textContent = playlist.length
+      ? `${playlist.length} clip${playlist.length === 1 ? '' : 's'} · ${mins ? `${mins}m ${secs}s` : `${secs}s`}`
+      : 'No clips in this range.';
+
     currentIndex = 0;
-    if (heroStats) {
-      const totalSec = playlist.reduce((sum, c) => sum + (Number(c.duration_sec) || 0), 0);
-      const mins = Math.floor(totalSec / 60);
-      const secs = Math.round(totalSec % 60);
-      const durText = mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;
-      heroStats.textContent = playlist.length
-        ? `${playlist.length} clip${playlist.length === 1 ? '' : 's'} · ${durText} total runtime`
-        : 'Short daily clips that grow into a full movie.';
-    }
-    renderClipsList();
-    updateStageEmpty();
+    updateEmptyState();
+    renderSegmentsAndList();
+
     if (playlist.length) {
       cueClip(0, false);
     } else {
       activeVid.pause();
       activeVid.removeAttribute('src');
       stageOverlay.hidden = true;
-      clipCounter.textContent = '0 / 0';
-      reelProgressFill.style.width = '0%';
+      clipCounter.textContent = '0';
     }
   }
 
-  function updateStageEmpty() {
-    stageEmpty.hidden = playlist.length > 0;
-  }
-
-  function renderClipsList() {
+  function renderSegmentsAndList() {
     if (!playlist.length) {
-      clipsList.innerHTML = '<p style="color:var(--muted);font-size:14px">No clips in this range yet.</p>';
+      reelSegments.innerHTML = '';
+      clipsList.innerHTML = '<p style="color:var(--muted);font-size:13px;margin:8px 0">No clips found.</p>';
       return;
     }
+
+    reelSegments.innerHTML = playlist.map((_, idx) =>
+      `<button type="button" class="reel-seg${idx < currentIndex ? ' done' : ''}" data-seg="${idx}" aria-label="Clip ${idx + 1}"><span class="reel-seg-fill"></span></button>`
+    ).join('');
+    reelSegments.querySelectorAll('.reel-seg').forEach(seg => {
+      seg.addEventListener('click', () => cueClip(Number(seg.dataset.seg), true));
+    });
+
     clipsList.innerHTML = playlist.map((c, idx) => {
-      const sizeMb = c.size_bytes ? `${(c.size_bytes / (1024 * 1024)).toFixed(1)} MB` : '';
+      const dObj = new Date(c.clip_date + 'T12:00:00');
+      const dd = String(dObj.getDate()).padStart(2, '0');
+      const mon = dObj.toLocaleDateString(undefined, { month: 'short' });
       const dur = c.duration_sec ? `${Number(c.duration_sec).toFixed(1)}s` : '';
-      const meta = [dur, sizeMb].filter(Boolean).join(' · ');
+      const mb = c.size_bytes ? `${(c.size_bytes / (1024 * 1024)).toFixed(1)} MB` : '';
+      const meta = [dur, mb].filter(Boolean).join(' · ');
       return `<div class="clip-item${idx === currentIndex ? ' playing' : ''}" data-idx="${idx}">
-        <div>
-          <div class="clip-item-top">
-            <span class="clip-idx">#${String(idx + 1).padStart(2, '0')}</span>
-            <span class="clip-item-date">${c.clip_date}</span>
-          </div>
-          ${c.caption ? `<div class="clip-item-cap">${escapeHtml(c.caption)}</div>` : ''}
+        <div class="clip-day-badge">
+          <span class="clip-day-num">${dd}</span>
+          <span class="clip-day-mon">${mon}</span>
+        </div>
+        <div class="clip-item-body">
+          <div class="clip-item-cap">${escapeHtml(c.caption || c.clip_date)}</div>
           ${meta ? `<div class="clip-item-meta">${meta}</div>` : ''}
         </div>
-        <button type="button" class="clip-del" data-del="${c.id}" data-key="${escapeHtml(c.storage_key)}" title="Delete clip">×</button>
+        <button type="button" class="clip-del" data-del="${c.id}" data-key="${escapeHtml(c.storage_key)}" title="Delete">×</button>
       </div>`;
     }).join('');
 
     clipsList.querySelectorAll('.clip-item').forEach(el => {
       el.addEventListener('click', e => {
         if (e.target.closest('.clip-del')) return;
-        const idx = Number(el.dataset.idx);
-        cueClip(idx, true);
+        closeDrawer();
+        setMode('watch');
+        cueClip(Number(el.dataset.idx), true);
       });
     });
-
     clipsList.querySelectorAll('.clip-del').forEach(btn => {
       btn.addEventListener('click', async e => {
         e.stopPropagation();
         if (!confirm('Delete this clip permanently?')) return;
         btn.disabled = true;
-        await sb.functions.invoke('reel-r2', {
-          body: { action: 'delete', key: btn.dataset.key },
-        }).catch(console.warn);
+        await sb.functions.invoke('reel-r2', { body: { action: 'delete', key: btn.dataset.key } }).catch(console.warn);
         await sb.from('daily_clips').delete().eq('id', btn.dataset.del);
         loadClips();
       });
     });
   }
 
-  // ---------- Double-buffered Movie Player ----------
-  function urlFor(clip) {
-    return signedUrls[clip.storage_key] || '';
-  }
+  // ---------- Seamless double-buffered playback ----------
+  function urlFor(clip) { return signedUrls[clip.storage_key] || ''; }
 
   function preloadNext(idx) {
-    const nextIdx = (idx + 1) % playlist.length;
-    if (!playlist.length || nextIdx === idx) return;
-    const nextUrl = urlFor(playlist[nextIdx]);
+    if (playlist.length <= 1) return;
+    const nextUrl = urlFor(playlist[(idx + 1) % playlist.length]);
     if (nextUrl && standbyVid.src !== nextUrl) {
       standbyVid.src = nextUrl;
       standbyVid.load();
@@ -274,11 +357,16 @@
 
   function updateOverlay(clip) {
     const d = new Date(clip.clip_date + 'T12:00:00');
-    stageDate.textContent = d.toLocaleDateString(undefined, { weekday: 'short', month: 'long', day: 'numeric', year: 'numeric' });
+    stageDate.textContent = d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
     stageCaption.textContent = clip.caption || '';
     stageOverlay.hidden = false;
-    clipCounter.textContent = `${currentIndex + 1} / ${playlist.length}`;
-    document.querySelectorAll('.clip-item').forEach((el, i) => el.classList.toggle('playing', i === currentIndex));
+    clipCounter.textContent = `${currentIndex + 1}/${playlist.length}`;
+    clipsList.querySelectorAll('.clip-item').forEach((el, i) => el.classList.toggle('playing', i === currentIndex));
+    reelSegments.querySelectorAll('.reel-seg').forEach((seg, i) => {
+      seg.classList.toggle('done', i < currentIndex);
+      const fill = seg.querySelector('.reel-seg-fill');
+      if (fill) fill.style.width = i < currentIndex ? '100%' : '0%';
+    });
   }
 
   function cueClip(idx, autoplay) {
@@ -288,7 +376,6 @@
     const url = urlFor(clip);
     if (!url) return;
 
-    // If standby already preloaded this exact clip, swap cleanly
     if (standbyVid.src === url && standbyVid.readyState >= 2) {
       const old = activeVid;
       activeVid = standbyVid;
@@ -308,55 +395,44 @@
 
     updateOverlay(clip);
     preloadNext(currentIndex);
-
     if (autoplay) {
       isPlaying = true;
-      playIcon.textContent = 'pause';
       activeVid.play().catch(console.warn);
     } else {
       isPlaying = false;
-      playIcon.textContent = 'play_arrow';
     }
-  }
-
-  function handleEnded(e) {
-    if (e.target !== activeVid) return;
-    if (playlist.length > 1) {
-      cueClip(currentIndex + 1, true);
-    } else {
-      isPlaying = false;
-      playIcon.textContent = 'play_arrow';
-      reelProgressFill.style.width = '100%';
-    }
-  }
-
-  function handleTimeUpdate(e) {
-    if (e.target !== activeVid || !playlist.length) return;
-    const clipFrac = activeVid.duration ? activeVid.currentTime / activeVid.duration : 0;
-    const totalPct = ((currentIndex + clipFrac) / playlist.length) * 100;
-    reelProgressFill.style.width = `${Math.min(100, totalPct)}%`;
   }
 
   [vidA, vidB].forEach(v => {
-    v.addEventListener('ended', handleEnded);
-    v.addEventListener('timeupdate', handleTimeUpdate);
+    v.addEventListener('ended', e => {
+      if (e.target !== activeVid) return;
+      if (playlist.length > 1) cueClip(currentIndex + 1, true);
+      else { isPlaying = false; flashPlayIcon('replay'); }
+    });
+    v.addEventListener('timeupdate', e => {
+      if (e.target !== activeVid || !playlist.length) return;
+      const frac = activeVid.duration ? activeVid.currentTime / activeVid.duration : 0;
+      const seg = reelSegments.children[currentIndex];
+      const fill = seg?.querySelector('.reel-seg-fill');
+      if (fill) fill.style.width = `${Math.min(100, frac * 100)}%`;
+    });
   });
 
-  playBtn.addEventListener('click', () => {
+  document.getElementById('playBtn').addEventListener('click', () => {
     if (!playlist.length) return;
     if (isPlaying) {
       activeVid.pause();
       isPlaying = false;
-      playIcon.textContent = 'play_arrow';
+      flashPlayIcon('pause');
     } else {
       isPlaying = true;
-      playIcon.textContent = 'pause';
       activeVid.muted = isMuted;
       activeVid.play().catch(console.warn);
+      flashPlayIcon('play_arrow');
     }
   });
-  prevBtn.addEventListener('click', () => cueClip(currentIndex - 1, isPlaying));
-  nextBtn.addEventListener('click', () => cueClip(currentIndex + 1, isPlaying));
+  document.getElementById('prevBtn').addEventListener('click', () => { if (playlist.length) cueClip(currentIndex - 1, true); });
+  document.getElementById('nextBtn').addEventListener('click', () => { if (playlist.length) cueClip(currentIndex + 1, true); });
   muteBtn.addEventListener('click', () => {
     isMuted = !isMuted;
     vidA.muted = isMuted;
@@ -364,16 +440,16 @@
     muteIcon.textContent = isMuted ? 'volume_off' : 'volume_up';
   });
 
+  // Range & date filters
   document.getElementById('rangeFilters').addEventListener('click', e => {
     const btn = e.target.closest('button');
     if (!btn) return;
     document.querySelectorAll('#rangeFilters button').forEach(b => b.classList.toggle('active', b === btn));
     activeRange = btn.dataset.range;
-    if (filterDateFrom) filterDateFrom.value = '';
-    if (filterDateTo) filterDateTo.value = '';
+    filterDateFrom.value = '';
+    filterDateTo.value = '';
     applyFilter();
   });
-
   function onCustomDateChange() {
     if (!filterDateFrom.value && !filterDateTo.value) {
       activeRange = 'all';
@@ -384,77 +460,25 @@
     }
     applyFilter();
   }
-  filterDateFrom?.addEventListener('change', onCustomDateChange);
-  filterDateTo?.addEventListener('change', onCustomDateChange);
-  clearDateFilterBtn?.addEventListener('click', () => {
+  filterDateFrom.addEventListener('change', onCustomDateChange);
+  filterDateTo.addEventListener('change', onCustomDateChange);
+  clearDateFilterBtn.addEventListener('click', () => {
     filterDateFrom.value = '';
     filterDateTo.value = '';
     onCustomDateChange();
   });
 
-  // ---------- Direct-to-R2 Upload ----------
-  function setSelected(file) {
-    selectedFile = file || null;
-    if (selectedFile) {
-      const mb = (selectedFile.size / (1024 * 1024)).toFixed(1);
-      selectedFileName.textContent = `${selectedFile.name} (${mb} MB)`;
-      selectedFileEl.hidden = false;
-      uploadBtn.disabled = false;
-    } else {
-      selectedFileEl.hidden = true;
-      uploadBtn.disabled = true;
-    }
-  }
-
-  cameraInput.addEventListener('change', () => { setSelected(cameraInput.files[0]); cameraInput.value = ''; });
-  fileInput.addEventListener('change', () => { setSelected(fileInput.files[0]); fileInput.value = ''; });
-  clearFileBtn.addEventListener('click', () => setSelected(null));
-
-  // Instagram Reels-inspired camera studio with selectable auto-stop duration (1s / 3s / 5s / 10s)
-  const recordClipBtn = document.getElementById('recordClipBtn');
-  const camOverlay = document.getElementById('camOverlay');
-  const camVideo = document.getElementById('camVideo');
-  const camTimer = document.getElementById('camTimer');
-  const camProgressFill = document.getElementById('camProgressFill');
-  const camRingFill = document.getElementById('camRingFill');
-  const camStatus = document.getElementById('camStatus');
-  const camCancelBtn = document.getElementById('camCancelBtn');
-  const camFlipBtn = document.getElementById('camFlipBtn');
-  const camGalleryBtn = document.getElementById('camGalleryBtn');
-  const camRecordBtn = document.getElementById('camRecordBtn');
-  const RING_CIRC = 2 * Math.PI * 40; // ~251.33
-  let targetDurationSec = 3;
-  let camFacing = 'user';
-  let camStream = null;
-  let camRecorder = null;
-  let camChunks = [];
-  let camTimerId = null;
-  let camAutoStopId = null;
-  let camStartedAt = 0;
-
-  function setTargetDuration(sec) {
-    if (camRecorder && camRecorder.state === 'recording') return;
-    targetDurationSec = sec;
-    document.querySelectorAll('#durationPills button, #modalDurationPills button').forEach(btn => {
-      btn.classList.toggle('active', Number(btn.dataset.sec) === sec);
-    });
-    camTimer.textContent = `${sec}s`;
-  }
-
-  document.querySelectorAll('#durationPills button, #modalDurationPills button').forEach(btn => {
-    btn.addEventListener('click', () => setTargetDuration(Number(btn.dataset.sec)));
-  });
-
-  function resetProgressUI() {
+  // ---------- Camera studio (inside same frame) ----------
+  function resetRecUI() {
     camTimer.textContent = `${targetDurationSec}s`;
     camTimer.classList.remove('live');
-    if (camProgressFill) camProgressFill.style.width = '0%';
-    if (camRingFill) camRingFill.style.strokeDashoffset = String(RING_CIRC);
-    camRecordBtn.classList.remove('recording');
-    camRecordBtn.setAttribute('aria-label', 'Start recording');
+    camProgressFill.style.width = '0%';
+    camRingFill.style.strokeDashoffset = String(RING_CIRC);
+    shutterBtn.classList.remove('recording');
+    shutterBtn.setAttribute('aria-label', mode === 'camera' ? 'Start recording' : 'Open camera');
   }
 
-  function closeCamModal() {
+  function stopCamera() {
     if (camAutoStopId) { clearTimeout(camAutoStopId); camAutoStopId = null; }
     if (camRecorder && camRecorder.state !== 'inactive') {
       camRecorder.onstop = null;
@@ -464,70 +488,43 @@
     if (camTimerId) { clearInterval(camTimerId); camTimerId = null; }
     if (camStream) { camStream.getTracks().forEach(t => t.stop()); camStream = null; }
     camVideo.srcObject = null;
-    resetProgressUI();
-    camRecordBtn.disabled = false;
-    camOverlay.classList.remove('open');
-    camOverlay.setAttribute('aria-hidden', 'true');
+    resetRecUI();
   }
 
-  async function startCameraStream() {
-    if (camStream) {
-      camStream.getTracks().forEach(t => t.stop());
-      camStream = null;
-    }
-    camStatus.textContent = '';
-    camStatus.className = 'ig-status';
-    camRecordBtn.disabled = true;
-    try {
-      camStream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: camFacing },
-        audio: true,
-      });
-      camVideo.srcObject = camStream;
-      camRecordBtn.disabled = false;
-    } catch (e) {
-      camStatus.textContent = 'Camera/mic access denied — tap Gallery instead.';
-      camStatus.className = 'ig-status bad';
-    }
-  }
-
-  recordClipBtn.addEventListener('click', async () => {
+  async function openCamera() {
+    if (!sb) { openModal(); return; }
     const isMobile = window.matchMedia('(max-width: 720px), (pointer: coarse)').matches;
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
       cameraInput.click();
       return;
     }
     camFacing = isMobile ? 'environment' : 'user';
-    resetProgressUI();
-    camOverlay.classList.add('open');
-    camOverlay.setAttribute('aria-hidden', 'false');
-    await startCameraStream();
-  });
+    setMode('camera');
+    await startStream();
+  }
 
-  camFlipBtn?.addEventListener('click', async () => {
-    if (camRecorder && camRecorder.state === 'recording') return;
-    camFacing = camFacing === 'user' ? 'environment' : 'user';
-    await startCameraStream();
-  });
-
-  camGalleryBtn?.addEventListener('click', () => {
-    closeCamModal();
-    fileInput.click();
-  });
-
-  camRecordBtn.addEventListener('click', () => {
-    if (camRecorder && camRecorder.state === 'recording') {
-      camRecorder.stop();
-      return;
+  async function startStream() {
+    if (camStream) { camStream.getTracks().forEach(t => t.stop()); camStream = null; }
+    camStatus.textContent = '';
+    camStatus.className = 'studio-toast';
+    shutterBtn.disabled = true;
+    try {
+      camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: camFacing }, audio: true });
+      camVideo.srcObject = camStream;
+      shutterBtn.disabled = false;
+    } catch {
+      camStatus.textContent = 'Camera/mic blocked — tap Gallery below.';
+      camStatus.className = 'studio-toast bad';
     }
+  }
+
+  function startRecording() {
     if (!camStream) return;
     const limitMs = targetDurationSec * 1000;
     camChunks = [];
     const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9,opus')
       ? 'video/webm;codecs=vp9,opus'
-      : MediaRecorder.isTypeSupported('video/webm')
-        ? 'video/webm'
-        : '';
+      : MediaRecorder.isTypeSupported('video/webm') ? 'video/webm' : '';
     camRecorder = mimeType ? new MediaRecorder(camStream, { mimeType }) : new MediaRecorder(camStream);
     camRecorder.ondataavailable = e => { if (e.data.size > 0) camChunks.push(e.data); };
     camRecorder.onstop = () => {
@@ -536,28 +533,77 @@
       const ext = type.includes('mp4') ? 'mp4' : 'webm';
       const blob = new Blob(camChunks, { type });
       const file = new File([blob], `clip-${Date.now()}.${ext}`, { type });
-      setSelected(file);
-      closeCamModal();
+      enterReview(file);
     };
     camRecorder.start();
     camStartedAt = Date.now();
     camTimer.classList.add('live');
+    shutterBtn.classList.add('recording');
+    shutterBtn.setAttribute('aria-label', 'Stop recording');
     camTimerId = setInterval(() => {
       const elapsed = Math.min(limitMs, Date.now() - camStartedAt);
       const frac = elapsed / limitMs;
       camTimer.textContent = `${(elapsed / 1000).toFixed(1)}s / ${targetDurationSec}s`;
-      if (camProgressFill) camProgressFill.style.width = `${frac * 100}%`;
-      if (camRingFill) camRingFill.style.strokeDashoffset = String(RING_CIRC * (1 - frac));
+      camProgressFill.style.width = `${frac * 100}%`;
+      camRingFill.style.strokeDashoffset = String(RING_CIRC * (1 - frac));
     }, 50);
     camAutoStopId = setTimeout(() => {
       if (camRecorder && camRecorder.state === 'recording') camRecorder.stop();
     }, limitMs);
-    camRecordBtn.classList.add('recording');
-    camRecordBtn.setAttribute('aria-label', 'Stop recording');
+  }
+
+  // Shutter button acts seamlessly across modes:
+  // watch -> open camera | camera -> start/stop recording
+  shutterBtn.addEventListener('click', () => {
+    if (mode === 'watch') openCamera();
+    else if (mode === 'camera') {
+      if (camRecorder && camRecorder.state === 'recording') camRecorder.stop();
+      else startRecording();
+    }
   });
 
-  camCancelBtn.addEventListener('click', closeCamModal);
-  camOverlay.addEventListener('click', e => { if (e.target === camOverlay) closeCamModal(); });
+  camCloseBtn.addEventListener('click', () => setMode('watch'));
+  camFlipBtn.addEventListener('click', async () => {
+    if (camRecorder && camRecorder.state === 'recording') return;
+    camFacing = camFacing === 'user' ? 'environment' : 'user';
+    await startStream();
+  });
+
+  document.querySelectorAll('#durationPills button').forEach(btn => {
+    btn.addEventListener('click', () => {
+      if (camRecorder && camRecorder.state === 'recording') return;
+      targetDurationSec = Number(btn.dataset.sec);
+      document.querySelectorAll('#durationPills button').forEach(b => b.classList.toggle('active', b === btn));
+      camTimer.textContent = `${targetDurationSec}s`;
+    });
+  });
+
+  galleryBtn.addEventListener('click', () => fileInput.click());
+  fileInput.addEventListener('change', () => {
+    if (fileInput.files[0]) enterReview(fileInput.files[0]);
+    fileInput.value = '';
+  });
+  cameraInput.addEventListener('change', () => {
+    if (cameraInput.files[0]) enterReview(cameraInput.files[0]);
+    cameraInput.value = '';
+  });
+
+  // ---------- Review & direct-to-B2 upload ----------
+  function enterReview(file) {
+    pendingFile = file;
+    clipDateInput.value = new Date().toLocaleDateString('en-CA');
+    clipCaptionInput.value = '';
+    uploadProgress.hidden = true;
+    uploadProgressFill.style.width = '0%';
+    uploadStatus.textContent = '';
+    uploadBtn.disabled = false;
+    setMode('review');
+    reviewObjectUrl = URL.createObjectURL(file);
+    reviewVideo.src = reviewObjectUrl;
+    reviewVideo.play().catch(() => {});
+  }
+
+  retakeBtn.addEventListener('click', () => openCamera());
 
   function readVideoDuration(file) {
     return new Promise(resolve => {
@@ -589,26 +635,26 @@
 
   uploadBtn.addEventListener('click', async () => {
     if (!sb) { openModal(); return; }
-    if (!selectedFile) return;
+    if (!pendingFile) return;
 
     const clipDate = clipDateInput.value || new Date().toLocaleDateString('en-CA');
     const caption = clipCaptionInput.value.trim() || null;
-    const ext = selectedFile.name.split('.').pop().toLowerCase() || 'mp4';
+    const ext = pendingFile.name.split('.').pop().toLowerCase() || 'mp4';
 
     uploadBtn.disabled = true;
+    retakeBtn.disabled = true;
     uploadProgress.hidden = false;
     uploadProgressFill.style.width = '0%';
-    uploadStatus.textContent = 'Preparing upload…';
+    uploadStatus.textContent = 'Preparing…';
 
     try {
-      const durationSec = await readVideoDuration(selectedFile);
+      const durationSec = await readVideoDuration(pendingFile);
       const { data: signed, error: signErr } = await sb.functions.invoke('reel-r2', {
         body: { action: 'sign-upload', clip_date: clipDate, ext },
       });
       if (signErr) throw signErr;
 
-      uploadStatus.textContent = 'Uploading…';
-      await putWithProgress(signed.uploadUrl, selectedFile, pct => {
+      await putWithProgress(signed.uploadUrl, pendingFile, pct => {
         uploadProgressFill.style.width = `${pct}%`;
         uploadStatus.textContent = `Uploading… ${pct}%`;
       });
@@ -617,22 +663,23 @@
         clip_date: clipDate,
         storage_provider: signed.provider || 'b2',
         storage_key: signed.storageKey,
-        mime_type: selectedFile.type || 'video/mp4',
-        size_bytes: selectedFile.size,
+        mime_type: pendingFile.type || 'video/mp4',
+        size_bytes: pendingFile.size,
         duration_sec: durationSec,
         caption,
       });
       if (insErr) throw insErr;
 
-      uploadStatus.textContent = 'Added to your movie!';
-      clipCaptionInput.value = '';
-      setSelected(null);
-      setTimeout(() => { uploadProgress.hidden = true; uploadStatus.textContent = ''; }, 2000);
-      loadClips();
+      pendingFile = null;
+      setMode('watch');
+      await loadClips();
+      if (playlist.length) cueClip(playlist.length - 1, true);
     } catch (e) {
       console.error('Upload failed:', e);
       uploadStatus.textContent = 'Upload failed: ' + (e.message || e);
       uploadBtn.disabled = false;
+    } finally {
+      retakeBtn.disabled = false;
     }
   });
 
