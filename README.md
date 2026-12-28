@@ -101,3 +101,6 @@ vis-network · GitHub Pages + GitHub Actions · ntfy
 ---
 
 Built by [Anmol Pandey](https://anmol.is-a.dev) — BE AI & ML, Mumbai.
+
+
+Invoke-RestMethod -Method Post -Uri "https://api.telegram.org/bot8813486854:AAGTBm9TQMh4XMJ3r7HfQdsYdfQSCCHITdA/setWebhook" -ContentType "application/json" -Body '{"url":"https://yuvzhcpxkelwdadohjma.supabase.co/functions/v1/telegram-bot","secret_token":"anmol_debrief_app"}'

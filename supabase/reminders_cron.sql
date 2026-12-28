@@ -1,8 +1,8 @@
 -- Reliable reminders via Supabase pg_cron + pg_net (minute-accurate, free tier).
--- Run this in Supabase Dashboard -> SQL Editor AFTER deploying send-reminders
--- and setting the NTFY_TOPIC secret.
---
--- Replace <YOUR_PUBLISHABLE_OR_ANON_KEY> with your publishable/anon key.
+-- Deploy send-reminders first with:
+--   supabase functions deploy send-reminders --no-verify-jwt
+-- Then run this in Supabase Dashboard -> SQL Editor.
+-- No API key needed here, so rotating keys won't break your cron jobs.
 
 create extension if not exists pg_cron;
 create extension if not exists pg_net;
@@ -20,8 +20,7 @@ select cron.schedule(
   select net.http_post(
     url := 'https://yuvzhcpxkelwdadohjma.supabase.co/functions/v1/send-reminders',
     headers := jsonb_build_object(
-      'Content-Type', 'application/json',
-      'Authorization', 'Bearer <YOUR_PUBLISHABLE_OR_ANON_KEY>'
+      'Content-Type', 'application/json'
     ),
     body := '{"mode":"daily"}'::jsonb
   );
@@ -36,8 +35,7 @@ select cron.schedule(
   select net.http_post(
     url := 'https://yuvzhcpxkelwdadohjma.supabase.co/functions/v1/send-reminders',
     headers := jsonb_build_object(
-      'Content-Type', 'application/json',
-      'Authorization', 'Bearer <YOUR_PUBLISHABLE_OR_ANON_KEY>'
+      'Content-Type', 'application/json'
     ),
     body := '{"mode":"weekly"}'::jsonb
   );

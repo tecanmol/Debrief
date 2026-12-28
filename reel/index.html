@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Reel — daily moments movie</title>
+<meta name="theme-color" content="#0d0f14">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="appHeader">
+  <div class="wordmark">Reel</div>
+  <div class="header-right">
+    <button class="gear" id="settingsBtn" type="button" title="Supabase settings" aria-label="Settings">
+      <span class="material-symbols-outlined" aria-hidden="true">settings</span>
+    </button>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="connect-banner" id="connectBanner" hidden>
+    <span>Connect your Supabase project to upload and watch your daily movie.</span>
+    <button class="btn primary" id="connectBannerBtn" type="button">Connect</button>
+  </div>
+
+  <!-- Cinema Reel Player -->
+  <section class="card player-card">
+    <div class="stage" id="stage">
+      <video id="vidA" class="reel-vid active" playsinline preload="auto"></video>
+      <video id="vidB" class="reel-vid" playsinline preload="auto"></video>
+      <div class="stage-empty" id="stageEmpty">
+        <span class="material-symbols-outlined" aria-hidden="true">movie</span>
+        <p>Clip your first moment to start your movie.</p>
+      </div>
+      <div class="stage-overlay" id="stageOverlay" hidden>
+        <div class="stage-date" id="stageDate"></div>
+        <div class="stage-caption" id="stageCaption"></div>
+      </div>
+    </div>
+
+    <div class="reel-progress" id="reelProgress">
+      <div class="reel-progress-fill" id="reelProgressFill"></div>
+    </div>
+
+    <div class="controls">
+      <div class="ctrl-left">
+        <button class="icon-btn" id="prevBtn" type="button" aria-label="Previous clip">
+          <span class="material-symbols-outlined">skip_previous</span>
+        </button>
+        <button class="play-btn" id="playBtn" type="button" aria-label="Play reel">
+          <span class="material-symbols-outlined" id="playIcon">play_arrow</span>
+        </button>
+        <button class="icon-btn" id="nextBtn" type="button" aria-label="Next clip">
+          <span class="material-symbols-outlined">skip_next</span>
+        </button>
+        <span class="counter" id="clipCounter">0 / 0</span>
+      </div>
+      <div class="ctrl-right">
+        <button class="icon-btn" id="muteBtn" type="button" aria-label="Toggle mute">
+          <span class="material-symbols-outlined" id="muteIcon">volume_up</span>
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Capture / Upload Card -->
+  <section class="card upload-card">
+    <p class="eyebrow">Add a moment</p>
+    <div class="upload-row">
+      <label class="attach-btn" for="cameraInput">
+        <span class="material-symbols-outlined">videocam</span> Record clip
+      </label>
+      <input type="file" id="cameraInput" accept="video/*" capture="environment" hidden>
+
+      <label class="attach-btn" for="fileInput">
+        <span class="material-symbols-outlined">video_library</span> Gallery / Files
+      </label>
+      <input type="file" id="fileInput" accept="video/*" hidden>
+
+      <input type="date" id="clipDateInput" aria-label="Clip date">
+    </div>
+
+    <input type="text" id="clipCaptionInput" placeholder="Short caption (optional)…" maxlength="140" autocomplete="off">
+
+    <div class="selected-file" id="selectedFile" hidden>
+      <span id="selectedFileName"></span>
+      <button type="button" class="link-btn" id="clearFileBtn">Clear</button>
+    </div>
+
+    <div class="upload-progress" id="uploadProgress" hidden>
+      <div class="upload-progress-fill" id="uploadProgressFill"></div>
+    </div>
+
+    <div class="upload-actions">
+      <span class="upload-status" id="uploadStatus"></span>
+      <button class="btn primary" id="uploadBtn" type="button" disabled>Upload to Reel</button>
+    </div>
+  </section>
+
+  <!-- Timeline / Clip List -->
+  <section class="clips-section">
+    <div class="section-head">
+      <div>
+        <p class="eyebrow">Your movie</p>
+        <h2 id="clipsHeading">All moments</h2>
+      </div>
+      <div class="filter-row" id="rangeFilters" role="group" aria-label="Filter clips">
+        <button type="button" data-range="all" class="active">All</button>
+        <button type="button" data-range="year">This year</button>
+        <button type="button" data-range="month">This month</button>
+      </div>
+    </div>
+    <div id="clipsList" class="clips-grid"></div>
+  </section>
+</main>
+
+<div class="overlay" id="overlay">
+  <div class="modal">
+    <h3>Connect Supabase</h3>
+    <p>Uses your existing Debrief Supabase project. Keys are stored only in this browser's localStorage.</p>
+    <div class="field">
+      <label for="sbUrl">Project URL</label>
+      <input id="sbUrl" type="text" placeholder="https://xxxx.supabase.co" autocomplete="off">
+    </div>
+    <div class="field">
+      <label for="sbKey">Publishable / anon key</label>
+      <input id="sbKey" type="text" placeholder="sb_publishable_..." autocomplete="off">
+    </div>
+    <div class="modal-actions">
+      <button class="btn" id="closeModal" type="button">Cancel</button>
+      <button class="btn primary" id="saveConfig" type="button">Connect</button>
+    </div>
+    <p class="modal-status" id="modalStatus"></p>
+  </div>
+</div>
+
+<script src="script.js"></script>
+</body>
+</html>

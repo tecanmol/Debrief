@@ -28,22 +28,27 @@ function daysUntilMonthEnd(isoDate: string): { daysLeft: number; targetStr: stri
   return { daysLeft: lastDay - d, targetStr: `${monthName} ${lastDay}` };
 }
 
-async function sendNtfy(
-  topic: string,
-  message: string,
-  title: string,
-  extraHeaders: Record<string, string> = {},
+async function sendTelegram(
+  token: string,
+  chatId: string,
+  text: string,
+  buttons: Array<Array<{ text: string; url: string }>> = [],
 ) {
-  const res = await fetch(`https://ntfy.sh/${topic}`, {
+  const payload: Record<string, unknown> = {
+    chat_id: chatId,
+    text,
+    disable_web_page_preview: true,
+  };
+  if (buttons.length) {
+    payload.reply_markup = { inline_keyboard: buttons };
+  }
+  const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
     method: "POST",
-    headers: {
-      Title: title,
-      ...extraHeaders,
-    },
-    body: message,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
   });
   if (!res.ok) {
-    throw new Error(`ntfy ${res.status}: ${await res.text()}`);
+    throw new Error(`Telegram ${res.status}: ${await res.text()}`);
   }
 }
 
@@ -99,7 +104,7 @@ async function geminiText(prompt: string): Promise<string> {
   throw lastErr;
 }
 
-async function sendDaily(sb: any, topic: string) {
+async function sendDaily(sb: any, token: string, chatId: string) {
   const today = todayIst();
   const twoDaysAgo = addDays(today, -2);
   const yesterday = addDays(today, -1);
@@ -118,7 +123,7 @@ async function sendDaily(sb: any, topic: string) {
   if (loopErr) console.error("open_loops fetch failed:", loopErr);
 
   if (loops?.length) {
-    message = `Still open: ${loops[0].text}\nAny movement today? Record it.`;
+    message = `Still open: ${loops[0].text}\nAny movement today? Record it or just reply here.`;
   } else {
     const { data: recent, error: exErr } = await sb
       .from("extractions")
@@ -133,21 +138,24 @@ async function sendDaily(sb: any, topic: string) {
         b.journal_entries.entry_date.localeCompare(a.journal_entries.entry_date)
       );
     if (sorted.length) {
-      message = `Recently: ${sorted[0].summary}\nWhat happened today?`;
+      message = `Recently: ${sorted[0].summary}\nWhat happened today? Reply with text, voice, or a photo.`;
     }
   }
 
   if (daysLeft === 0) {
-    message += `\nToday is ${targetStr} ⁉️`;
+    message += `\n\nToday is ${targetStr} ⁉️`;
   } else if (daysLeft === 1) {
-    message += `\n⏳ 1 day left until ${targetStr}!`;
+    message += `\n\n⏳ 1 day left until ${targetStr}!`;
   } else {
-    message += `\n⏳ ${daysLeft} days left until ${targetStr}!`;
+    message += `\n\n⏳ ${daysLeft} days left until ${targetStr}!`;
   }
 
-  await sendNtfy(topic, message, "What did you do today??", {
-    Actions: `view, Debrief, ${APP_URL}/?action=record#today`,
-  });
+  await sendTelegram(token, chatId, message, [
+    [
+      { text: "🎙 Record today", url: `${APP_URL}/?action=record#today` },
+      { text: "Open Debrief", url: `${APP_URL}/#today` },
+    ],
+  ]);
   return { mode: "daily", sent: true, today, window: [twoDaysAgo, yesterday] };
 }
 
@@ -195,7 +203,7 @@ async function computePatternNote(sb: any): Promise<string> {
   return parts.join(" ") + ".";
 }
 
-async function sendWeekly(sb: any, topic: string) {
+async function sendWeekly(sb: any, token: string, chatId: string) {
   const today = todayIst();
   const since = addDays(today, -7);
 
@@ -246,12 +254,15 @@ ${days}
 
 Open loops:
 ${loopLines}`;
-    message = await geminiText(prompt);
+    message = `Your weekly debrief\n\n${await geminiText(prompt)}`;
   }
 
-  await sendNtfy(topic, message, "Your weekly debrief", {
-    Click: `${APP_URL}/#ask`,
-  });
+  await sendTelegram(token, chatId, message, [
+    [
+      { text: "Ask Debrief", url: `${APP_URL}/#ask` },
+      { text: "Open Log", url: `${APP_URL}/#log` },
+    ],
+  ]);
   return { mode: "weekly", sent: true, since, entries: rows.length };
 }
 
@@ -260,15 +271,23 @@ Deno.serve(async (req) => {
   try {
     const body = await req.json().catch(() => ({}));
     const mode = body.mode || "daily";
-    const topic = Deno.env.get("NTFY_TOPIC");
-    if (!topic) throw new Error("NTFY_TOPIC secret is not set");
+    const token = Deno.env.get("TELEGRAM_BOT_TOKEN");
+    const chatId = Deno.env.get("TELEGRAM_CHAT_ID");
+    if (!token || !chatId) {
+      throw new Error("TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID secrets must be set");
+    }
 
     if (mode === "test") {
-      await sendNtfy(
-        topic,
-        "✅ Supabase pg_cron reminder is wired up and firing reliably.",
-        "Test ping",
-        { Actions: `view, Debrief, ${APP_URL}/?action=record#today` },
+      await sendTelegram(
+        token,
+        chatId,
+        "✅ Debrief Telegram bot is wired up!\n\nYou can reply right here with text, voice notes, or photos to save entries directly.",
+        [
+          [
+            { text: "🎙 Record today", url: `${APP_URL}/?action=record#today` },
+            { text: "Open Debrief", url: `${APP_URL}/#today` },
+          ],
+        ],
       );
       return Response.json({ mode: "test", sent: true }, { headers: corsHeaders });
     }
@@ -279,11 +298,11 @@ Deno.serve(async (req) => {
     );
 
     if (mode === "weekly") {
-      const result = await sendWeekly(sb, topic);
+      const result = await sendWeekly(sb, token, chatId);
       return Response.json(result, { headers: corsHeaders });
     }
 
-    const result = await sendDaily(sb, topic);
+    const result = await sendDaily(sb, token, chatId);
     return Response.json(result, { headers: corsHeaders });
   } catch (e) {
     console.error("send-reminders failed:", e);
