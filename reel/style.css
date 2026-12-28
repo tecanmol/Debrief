@@ -425,3 +425,40 @@ input:focus{
   .wrap{padding:18px 14px 60px;}
   .connect-banner{flex-direction:column; align-items:flex-start;}
 }
+
+/* Desktop webcam video recorder modal */
+button.attach-btn{
+  background:transparent;
+  font-family:'Inter', sans-serif;
+}
+.cam-modal{
+  max-width:520px;
+}
+.cam-head{
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  margin-bottom:12px;
+}
+.cam-head h3{margin:0;}
+.cam-timer{
+  font-family:'IBM Plex Mono', monospace;
+  font-size:13px;
+  color:var(--muted);
+}
+.cam-timer.live{
+  color:var(--coral);
+  font-weight:600;
+}
+#camVideo{
+  width:100%;
+  aspect-ratio:16/9;
+  object-fit:cover;
+  border-radius:12px;
+  border:1px solid var(--border);
+  background:#000;
+}
+#camRecordBtn.recording{
+  background:var(--coral);
+  color:#fff;
+}

@@ -71,9 +71,9 @@
   <section class="card upload-card">
     <p class="eyebrow">Add a moment</p>
     <div class="upload-row">
-      <label class="attach-btn" for="cameraInput">
+      <button class="attach-btn" id="recordClipBtn" type="button">
         <span class="material-symbols-outlined">videocam</span> Record clip
-      </label>
+      </button>
       <input type="file" id="cameraInput" accept="video/*" capture="environment" hidden>
 
       <label class="attach-btn" for="fileInput">
@@ -135,6 +135,21 @@
       <button class="btn primary" id="saveConfig" type="button">Connect</button>
     </div>
     <p class="modal-status" id="modalStatus"></p>
+  </div>
+</div>
+
+<div class="overlay" id="camOverlay" aria-hidden="true" role="dialog" aria-label="Record video clip">
+  <div class="modal cam-modal">
+    <div class="cam-head">
+      <h3>Record clip</h3>
+      <span class="cam-timer" id="camTimer">0:00</span>
+    </div>
+    <video id="camVideo" autoplay playsinline muted></video>
+    <p class="modal-status" id="camStatus"></p>
+    <div class="modal-actions">
+      <button class="btn" id="camCancelBtn" type="button">Cancel</button>
+      <button class="btn primary" id="camRecordBtn" type="button">Start recording</button>
+    </div>
   </div>
 </div>
 

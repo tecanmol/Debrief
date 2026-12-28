@@ -358,6 +358,95 @@
   fileInput.addEventListener('change', () => { setSelected(fileInput.files[0]); fileInput.value = ''; });
   clearFileBtn.addEventListener('click', () => setSelected(null));
 
+  // Desktop live webcam recorder
+  const recordClipBtn = document.getElementById('recordClipBtn');
+  const camOverlay = document.getElementById('camOverlay');
+  const camVideo = document.getElementById('camVideo');
+  const camTimer = document.getElementById('camTimer');
+  const camStatus = document.getElementById('camStatus');
+  const camCancelBtn = document.getElementById('camCancelBtn');
+  const camRecordBtn = document.getElementById('camRecordBtn');
+  let camStream = null;
+  let camRecorder = null;
+  let camChunks = [];
+  let camTimerId = null;
+  let camStartedAt = 0;
+
+  function closeCamModal() {
+    if (camRecorder && camRecorder.state !== 'inactive') {
+      camRecorder.onstop = null;
+      camRecorder.stop();
+    }
+    camRecorder = null;
+    if (camTimerId) { clearInterval(camTimerId); camTimerId = null; }
+    if (camStream) { camStream.getTracks().forEach(t => t.stop()); camStream = null; }
+    camVideo.srcObject = null;
+    camTimer.textContent = '0:00';
+    camTimer.classList.remove('live');
+    camRecordBtn.textContent = 'Start recording';
+    camRecordBtn.classList.remove('recording');
+    camRecordBtn.disabled = false;
+    camOverlay.classList.remove('open');
+    camOverlay.setAttribute('aria-hidden', 'true');
+  }
+
+  recordClipBtn.addEventListener('click', async () => {
+    const isMobile = window.matchMedia('(max-width: 720px), (pointer: coarse)').matches;
+    if (isMobile || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      cameraInput.click();
+      return;
+    }
+    camStatus.textContent = '';
+    camStatus.className = 'modal-status';
+    camOverlay.classList.add('open');
+    camOverlay.setAttribute('aria-hidden', 'false');
+    camRecordBtn.disabled = true;
+    try {
+      camStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+      camVideo.srcObject = camStream;
+      camRecordBtn.disabled = false;
+    } catch (e) {
+      camStatus.textContent = 'Camera/mic access denied — use Gallery / Files instead.';
+      camStatus.className = 'modal-status bad';
+    }
+  });
+
+  camRecordBtn.addEventListener('click', () => {
+    if (camRecorder && camRecorder.state === 'recording') {
+      camRecorder.stop();
+      return;
+    }
+    if (!camStream) return;
+    camChunks = [];
+    const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9,opus')
+      ? 'video/webm;codecs=vp9,opus'
+      : MediaRecorder.isTypeSupported('video/webm')
+        ? 'video/webm'
+        : '';
+    camRecorder = mimeType ? new MediaRecorder(camStream, { mimeType }) : new MediaRecorder(camStream);
+    camRecorder.ondataavailable = e => { if (e.data.size > 0) camChunks.push(e.data); };
+    camRecorder.onstop = () => {
+      const type = camRecorder?.mimeType?.split(';')[0] || 'video/webm';
+      const ext = type.includes('mp4') ? 'mp4' : 'webm';
+      const blob = new Blob(camChunks, { type });
+      const file = new File([blob], `clip-${Date.now()}.${ext}`, { type });
+      setSelected(file);
+      closeCamModal();
+    };
+    camRecorder.start();
+    camStartedAt = Date.now();
+    camTimer.classList.add('live');
+    camTimerId = setInterval(() => {
+      const secs = Math.floor((Date.now() - camStartedAt) / 1000);
+      camTimer.textContent = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
+    }, 250);
+    camRecordBtn.textContent = 'Stop';
+    camRecordBtn.classList.add('recording');
+  });
+
+  camCancelBtn.addEventListener('click', closeCamModal);
+  camOverlay.addEventListener('click', e => { if (e.target === camOverlay) closeCamModal(); });
+
   function readVideoDuration(file) {
     return new Promise(resolve => {
       const v = document.createElement('video');
