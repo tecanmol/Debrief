@@ -19,7 +19,8 @@
   let camStream = null;
   let camRecorder = null;
   let camChunks = [];
-  let camTimerId = null;
+  let camRafId = null;
+  let camLastTenths = -1;
   let camAutoStopId = null;
   let camStartedAt = 0;
   let pendingFile = null;
@@ -365,7 +366,7 @@
     reelSegments.querySelectorAll('.reel-seg').forEach((seg, i) => {
       seg.classList.toggle('done', i < currentIndex);
       const fill = seg.querySelector('.reel-seg-fill');
-      if (fill) fill.style.width = i < currentIndex ? '100%' : '0%';
+      if (fill) fill.style.transform = i < currentIndex ? 'scaleX(1)' : 'scaleX(0)';
     });
   }
 
@@ -414,7 +415,7 @@
       const frac = activeVid.duration ? activeVid.currentTime / activeVid.duration : 0;
       const seg = reelSegments.children[currentIndex];
       const fill = seg?.querySelector('.reel-seg-fill');
-      if (fill) fill.style.width = `${Math.min(100, frac * 100)}%`;
+      if (fill) fill.style.transform = `scaleX(${Math.min(1, frac)})`;
     });
   });
 
@@ -472,20 +473,21 @@
   function resetRecUI() {
     camTimer.textContent = `${targetDurationSec}s`;
     camTimer.classList.remove('live');
-    camProgressFill.style.width = '0%';
+    camProgressFill.style.transform = 'scaleX(0)';
     camRingFill.style.strokeDashoffset = String(RING_CIRC);
+    camLastTenths = -1;
     shutterBtn.classList.remove('recording');
     shutterBtn.setAttribute('aria-label', mode === 'camera' ? 'Start recording' : 'Open camera');
   }
 
   function stopCamera() {
     if (camAutoStopId) { clearTimeout(camAutoStopId); camAutoStopId = null; }
+    if (camRafId) { cancelAnimationFrame(camRafId); camRafId = null; }
     if (camRecorder && camRecorder.state !== 'inactive') {
       camRecorder.onstop = null;
       camRecorder.stop();
     }
     camRecorder = null;
-    if (camTimerId) { clearInterval(camTimerId); camTimerId = null; }
     if (camStream) { camStream.getTracks().forEach(t => t.stop()); camStream = null; }
     camVideo.srcObject = null;
     resetRecUI();
@@ -505,12 +507,23 @@
 
   async function startStream() {
     if (camStream) { camStream.getTracks().forEach(t => t.stop()); camStream = null; }
-    camStatus.textContent = '';
+    camStatus.textContent = 'Starting camera…';
     camStatus.className = 'studio-toast';
     shutterBtn.disabled = true;
     try {
-      camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: camFacing }, audio: true });
+      // Constrain to 720p @ 30fps for silky smooth mobile preview & smaller uploads
+      camStream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: camFacing,
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+          frameRate: { ideal: 30, max: 30 },
+        },
+        audio: true,
+      });
       camVideo.srcObject = camStream;
+      await camVideo.play().catch(() => {});
+      camStatus.textContent = '';
       shutterBtn.disabled = false;
     } catch {
       camStatus.textContent = 'Camera/mic blocked — tap Gallery below.';
@@ -522,13 +535,14 @@
     if (!camStream) return;
     const limitMs = targetDurationSec * 1000;
     camChunks = [];
-    const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9,opus')
-      ? 'video/webm;codecs=vp9,opus'
+    const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp8,opus')
+      ? 'video/webm;codecs=vp8,opus'
       : MediaRecorder.isTypeSupported('video/webm') ? 'video/webm' : '';
-    camRecorder = mimeType ? new MediaRecorder(camStream, { mimeType }) : new MediaRecorder(camStream);
+    camRecorder = mimeType ? new MediaRecorder(camStream, { mimeType, videoBitsPerSecond: 2_500_000 }) : new MediaRecorder(camStream);
     camRecorder.ondataavailable = e => { if (e.data.size > 0) camChunks.push(e.data); };
     camRecorder.onstop = () => {
       if (camAutoStopId) { clearTimeout(camAutoStopId); camAutoStopId = null; }
+      if (camRafId) { cancelAnimationFrame(camRafId); camRafId = null; }
       const type = camRecorder?.mimeType?.split(';')[0] || 'video/webm';
       const ext = type.includes('mp4') ? 'mp4' : 'webm';
       const blob = new Blob(camChunks, { type });
@@ -536,17 +550,29 @@
       enterReview(file);
     };
     camRecorder.start();
-    camStartedAt = Date.now();
+    camStartedAt = performance.now();
+    camLastTenths = -1;
     camTimer.classList.add('live');
     shutterBtn.classList.add('recording');
     shutterBtn.setAttribute('aria-label', 'Stop recording');
-    camTimerId = setInterval(() => {
-      const elapsed = Math.min(limitMs, Date.now() - camStartedAt);
+
+    const tick = () => {
+      if (!camRecorder || camRecorder.state !== 'recording') return;
+      const elapsed = Math.min(limitMs, performance.now() - camStartedAt);
       const frac = elapsed / limitMs;
-      camTimer.textContent = `${(elapsed / 1000).toFixed(1)}s / ${targetDurationSec}s`;
-      camProgressFill.style.width = `${frac * 100}%`;
+      camProgressFill.style.transform = `scaleX(${frac})`;
       camRingFill.style.strokeDashoffset = String(RING_CIRC * (1 - frac));
-    }, 50);
+      const tenths = Math.floor(elapsed / 100);
+      if (tenths !== camLastTenths) {
+        camLastTenths = tenths;
+        camTimer.textContent = `${(tenths / 10).toFixed(1)}s / ${targetDurationSec}s`;
+      }
+      if (elapsed < limitMs) {
+        camRafId = requestAnimationFrame(tick);
+      }
+    };
+    camRafId = requestAnimationFrame(tick);
+
     camAutoStopId = setTimeout(() => {
       if (camRecorder && camRecorder.state === 'recording') camRecorder.stop();
     }, limitMs);
