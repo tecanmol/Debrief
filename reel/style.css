@@ -757,3 +757,19 @@ button, a{
     grid-template-columns:1fr;
   }
 }
+
+
+/* Smooth camera flip feedback */
+#camVideo{
+  transition:opacity .16s ease, transform .18s ease;
+}
+#camVideo.flipping{
+  opacity:0.35;
+  transform:scale(1.03) translateZ(0);
+}
+#camFlipBtn .material-symbols-outlined{
+  transition:transform .28s cubic-bezier(.22,.8,.36,1);
+}
+#camFlipBtn.spinning .material-symbols-outlined{
+  transform:rotate(180deg);
+}

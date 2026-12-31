@@ -17,6 +17,9 @@
   let targetDurationSec = 3;
   let camFacing = 'user';
   let camStream = null;
+  let camAudioTrack = null;
+  let camDevices = { user: null, environment: null };
+  let isSwitchingCam = false;
   let camRecorder = null;
   let camChunks = [];
   let camRafId = null;
@@ -489,8 +492,27 @@
     }
     camRecorder = null;
     if (camStream) { camStream.getTracks().forEach(t => t.stop()); camStream = null; }
+    if (camAudioTrack) { camAudioTrack.stop(); camAudioTrack = null; }
     camVideo.srcObject = null;
+    camVideo.classList.remove('flipping');
     resetRecUI();
+  }
+
+  async function cacheCameraDevices() {
+    try {
+      const list = await navigator.mediaDevices.enumerateDevices();
+      const videos = list.filter(d => d.kind === 'videoinput');
+      for (const d of videos) {
+        const lbl = (d.label || '').toLowerCase();
+        if (lbl.includes('front') || lbl.includes('user')) camDevices.user ||= d.deviceId;
+        else if (lbl.includes('back') || lbl.includes('rear') || lbl.includes('environment')) camDevices.environment ||= d.deviceId;
+      }
+      // Fallback if labels are generic on a 2-camera device
+      if (videos.length >= 2 && (!camDevices.user || !camDevices.environment)) {
+        camDevices.user ||= videos[0].deviceId;
+        camDevices.environment ||= videos[videos.length - 1].deviceId;
+      }
+    } catch {}
   }
 
   async function openCamera() {
@@ -502,32 +524,60 @@
     }
     camFacing = isMobile ? 'environment' : 'user';
     setMode('camera');
-    await startStream();
+    await startStream(false);
   }
 
-  async function startStream() {
-    if (camStream) { camStream.getTracks().forEach(t => t.stop()); camStream = null; }
-    camStatus.textContent = 'Starting camera…';
-    camStatus.className = 'studio-toast';
+  async function startStream(isFlip) {
+    if (isSwitchingCam) return;
+    isSwitchingCam = true;
     shutterBtn.disabled = true;
+
+    if (isFlip) {
+      camVideo.classList.add('flipping');
+      camFlipBtn.classList.add('spinning');
+      camStatus.textContent = '';
+    } else {
+      camStatus.textContent = 'Starting camera…';
+      camStatus.className = 'studio-toast';
+    }
+
     try {
-      // Constrain to 720p @ 30fps for silky smooth mobile preview & smaller uploads
-      camStream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: camFacing,
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
-          frameRate: { ideal: 30, max: 30 },
-        },
-        audio: true,
+      // Stop only old video track; keep microphone track alive for faster flips
+      if (camStream) {
+        camStream.getVideoTracks().forEach(t => t.stop());
+      }
+
+      const cachedId = camDevices[camFacing];
+      const videoConstraint = cachedId
+        ? { deviceId: { exact: cachedId }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 } }
+        : { facingMode: camFacing, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 } };
+
+      const needsAudio = !camAudioTrack || camAudioTrack.readyState !== 'live';
+      const nextStream = await navigator.mediaDevices.getUserMedia({
+        video: videoConstraint,
+        audio: needsAudio,
       });
+
+      if (needsAudio) {
+        camAudioTrack = nextStream.getAudioTracks()[0] || null;
+      }
+      const tracks = [...nextStream.getVideoTracks()];
+      if (camAudioTrack) tracks.push(camAudioTrack);
+      camStream = new MediaStream(tracks);
+
       camVideo.srcObject = camStream;
       await camVideo.play().catch(() => {});
+      if (!camDevices.user || !camDevices.environment) cacheCameraDevices();
+
       camStatus.textContent = '';
       shutterBtn.disabled = false;
     } catch {
       camStatus.textContent = 'Camera/mic blocked — tap Gallery below.';
       camStatus.className = 'studio-toast bad';
+    } finally {
+      camVideo.classList.remove('flipping');
+      setTimeout(() => camFlipBtn.classList.remove('spinning'), 280);
+      isSwitchingCam = false;
     }
   }
 
@@ -590,9 +640,9 @@
 
   camCloseBtn.addEventListener('click', () => setMode('watch'));
   camFlipBtn.addEventListener('click', async () => {
-    if (camRecorder && camRecorder.state === 'recording') return;
+    if (isSwitchingCam || (camRecorder && camRecorder.state === 'recording')) return;
     camFacing = camFacing === 'user' ? 'environment' : 'user';
-    await startStream();
+    await startStream(true);
   });
 
   document.querySelectorAll('#durationPills button').forEach(btn => {
